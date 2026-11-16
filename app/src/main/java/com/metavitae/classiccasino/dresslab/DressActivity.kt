@@ -36,8 +36,8 @@ import java.util.concurrent.Executors
 
 /**
  * DRESS LAB: Classic Casino's feasibility test (Gate 1, founder's go Nov 16). Can the phone dress up to 4 real
- * people in the camera, how fast, in what light? HEAD = top hat + bow tie (or tiara + necklace), TUX = jacket,
- * shirt and bow tie from the body points, GOWN = the real clothes painted + a skirt from the hips.
+ * people in the camera, how fast, in what light? HEAD = bow tie (or tiara + necklace), TUX = jacket,
+ * shirt and bow tie from the body points (no hats: founder, Nov 16), GOWN = the real clothes painted + a skirt from the hips.
  * Every 2 seconds one line of numbers goes to the diary file (Android/data/<this app>/files/dresslab.csv).
  * Test door for CC: adb shell am start -n com.metavitae.classiccasino.dresslab/.DressActivity --es mode TUX --es cam back
  */

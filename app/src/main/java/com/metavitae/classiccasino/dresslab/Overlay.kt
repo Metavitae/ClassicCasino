@@ -60,8 +60,9 @@ class Overlay(ctx: Context) : View(ctx) {
         for (face in f.faces) {
             if (face.size < 455) continue
             when (mode) {
-                Mode.HEAD -> { if (look % 2 == 0) { topHat(c, face); bowTieUnderChin(c, face) } else { tiara(c, face); necklace(c, face) } }
-                Mode.TUX -> topHat(c, face)
+                // founder 11-16: "lose the hats" (no top hats anywhere)
+                Mode.HEAD -> { if (look % 2 == 0) bowTieUnderChin(c, face) else { tiara(c, face); necklace(c, face) } }
+                Mode.TUX -> {}
                 Mode.GOWN -> tiara(c, face)
             }
         }
@@ -73,18 +74,6 @@ class Overlay(ctx: Context) : View(ctx) {
         val w = (v(face[234]) - v(face[454])).len()
         val up = (top - chin).norm()
         val deg = Math.toDegrees(atan2(up.x.toDouble(), -up.y.toDouble())).toFloat()
-    }
-
-    private fun topHat(c: Canvas, face: List<Pt>) {
-        val ff = FaceFrame(face); val w = ff.w
-        c.save(); c.translate(ff.top.x, ff.top.y); c.rotate(ff.deg)
-        fill.color = 0xFF111114.toInt()
-        val crown = Path().apply { moveTo(-0.46f * w, -0.16f * w); lineTo(-0.50f * w, -1.10f * w); lineTo(0.50f * w, -1.10f * w); lineTo(0.46f * w, -0.16f * w); close() }
-        c.drawPath(crown, fill)
-        c.drawOval(RectF(-0.82f * w, -0.26f * w, 0.82f * w, -0.06f * w), fill)
-        fill.color = gold
-        c.drawRect(-0.47f * w, -0.40f * w, 0.47f * w, -0.27f * w, fill)
-        c.restore()
     }
 
     private fun bowTieUnderChin(c: Canvas, face: List<Pt>) {
