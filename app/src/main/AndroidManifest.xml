@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Camera only. The picture never leaves the phone and is never saved; only the numbers go to the diary file. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="true" />
+    <application
+        android:allowBackup="false"
+        android:icon="@drawable/ic_hat"
+        android:label="Dress Lab"
+        android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
+        <!-- exported so CC can open it over adb with a mode: am start -n .../.DressActivity -\-es mode TUX -\-es cam back -->
+        <activity android:name=".DressActivity" android:exported="true" android:screenOrientation="portrait">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
