@@ -27,6 +27,9 @@ jobs:
           javac -encoding UTF-8 -d engine/build/main $(find engine/src/main -name "*.java")
           java -cp engine/build/main com.metavitae.classiccasino.engine.Tests engine/build/record-sample.txt
 
+      - name: Hold'em rules checks (the engine's real code, on the computer)
+        run: java -cp engine/build/main com.metavitae.classiccasino.engine.HoldemTests
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:

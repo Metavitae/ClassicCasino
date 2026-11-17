@@ -1,0 +1,213 @@
+package com.metavitae.classiccasino
+
+import android.animation.ValueAnimator
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.DashPathEffect
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RadialGradient
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.os.SystemClock
+import android.view.MotionEvent
+import android.view.View
+import android.view.animation.PathInterpolator
+import com.metavitae.classiccasino.engine.Cards
+import com.metavitae.classiccasino.engine.Hand
+import com.metavitae.classiccasino.engine.Table
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+
+/**
+ * The felt drawn over the camera picture, shared by every game: you tap where the table is and it sits there
+ * (tap-to-place, POCO), or Google AR pins it to the real table top (8T) and it is drawn in true perspective.
+ * The felt stays in the lower half, so the upper middle (where faces are) stays clear. Each game draws its own cards
+ * and chips on top (drawGame), with the card, chip and pill pictures here.
+ */
+abstract class FeltView(c: Context) : View(c) {
+    var placing = true; set(v) { field = v; invalidate() }
+    var anchorY = -1f
+    var onPlaced: (() -> Unit)? = null
+
+    /** Google AR (8T): the felt is pinned to the real table; these are its four corners on screen, or null when lost. */
+    var arMode = false
+    @Volatile var arQuad: FloatArray? = null
+    var arPinned = false
+    var onArTap: ((Float, Float) -> Unit)? = null
+    private val warp = android.graphics.Matrix()
+
+    protected val motion = ValueAnimator.areAnimatorsEnabled()
+    protected val easeOut = PathInterpolator(0.23f, 1f, 0.32f, 1f)
+    protected val easeInOut = PathInterpolator(0.77f, 0f, 0.175f, 1f)
+
+    protected val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    protected val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
+    protected fun dp(v: Float) = Look.dp(context, v)
+
+    /** The words printed round the felt. */
+    abstract fun feltWords(): String
+    /** False while there is nothing of the game to draw yet. */
+    abstract fun hasGame(): Boolean
+    abstract fun drawGame(cv: Canvas, g: Geo, now: Long)
+
+    class Geo(val cx: Float, val cy: Float, val fw: Float, val fh: Float, val cw: Float, val ch: Float)
+    protected fun geo(): Geo {
+        val w = width.toFloat(); val h = height.toFloat()
+        val fw = w * 0.94f; val fh = fw * 0.66f
+        val cy = (if (anchorY < 0) h * 0.56f else anchorY).coerceIn(h * 0.47f, h * 0.62f)
+        val cw = fw * 0.125f
+        return Geo(w / 2f, cy, fw, fh, cw, cw * 1.42f)
+    }
+
+    // ------------------------------------------------------------------ touch: place the table
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (!placing) return false
+        if (arMode) { if (e.action == MotionEvent.ACTION_UP) { performClick(); onArTap?.invoke(e.x, e.y) }; return true }
+        if (e.action == MotionEvent.ACTION_DOWN || e.action == MotionEvent.ACTION_MOVE || e.action == MotionEvent.ACTION_UP) {
+            anchorY = e.y; invalidate()
+            if (e.action == MotionEvent.ACTION_UP) { performClick(); onPlaced?.invoke() }
+        }
+        return true
+    }
+    override fun performClick(): Boolean { super.performClick(); return true }
+
+    // ------------------------------------------------------------------ drawing
+    override fun onDraw(cv: Canvas) {
+        val g = geo()
+        val now = SystemClock.uptimeMillis()
+        val has = hasGame()
+        if (arMode) {
+            // the same table, warped onto the real table top in true perspective
+            val q = arQuad
+            if (q == null || !arPinned) {
+                tp.textSize = dp(16f); tp.typeface = Typeface.DEFAULT_BOLD; tp.color = Color.WHITE; tp.alpha = 230; tp.textAlign = Paint.Align.CENTER
+                if (arPinned && !placing) cv.drawText(context.say("Point back at the table", "Apunta otra vez a la mesa"), width / 2f, height * 0.5f, tp)
+                if (placing || !has) return
+                // lost the table for a moment: the game goes on, drawn flat below
+            } else {
+            val src = floatArrayOf(g.cx - g.fw / 2, g.cy - g.fh / 2, g.cx + g.fw / 2, g.cy - g.fh / 2, g.cx + g.fw / 2, g.cy + g.fh / 2, g.cx - g.fw / 2, g.cy + g.fh / 2)
+            warp.setPolyToPoly(src, 0, q, 0, 4)
+            cv.save(); cv.concat(warp)
+            drawFelt(cv, g, if (placing) 0.75f else 1f)
+            if (!placing && has) drawGame(cv, g, now)
+            cv.restore()
+            return
+            }
+        }
+        drawFelt(cv, g, if (placing) 0.55f else 1f)
+        if (placing || !has) { if (placing) postInvalidateOnAnimation(); return }
+        drawGame(cv, g, now)
+    }
+
+    protected fun drawFelt(cv: Canvas, g: Geo, alpha: Float) {
+        val r = RectF(g.cx - g.fw / 2, g.cy - g.fh / 2, g.cx + g.fw / 2, g.cy + g.fh / 2)
+        val a = (alpha * 255).toInt()
+        // leather rim
+        p.style = Paint.Style.FILL; p.shader = null; p.color = 0xFF2A1A10.toInt(); p.alpha = a
+        p.setShadowLayer(dp(14f), 0f, dp(6f), 0xAA000000.toInt())
+        cv.drawOval(r, p); p.clearShadowLayer()
+        val inner = RectF(r).apply { inset(dp(9f), dp(7f)) }
+        p.shader = RadialGradient(g.cx, g.cy - g.fh * 0.1f, g.fw * 0.6f, intArrayOf(0xFF2E9277.toInt(), Look.FELT, 0xFF0F3A2F.toInt()), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
+        p.alpha = a; cv.drawOval(inner, p); p.shader = null
+        // gold line on the rim (dashed while you are still placing it)
+        p.style = Paint.Style.STROKE; p.strokeWidth = dp(2f); p.color = Look.GOLD; p.alpha = (a * 0.85f).toInt()
+        if (placing) p.pathEffect = DashPathEffect(floatArrayOf(dp(10f), dp(7f)), 0f)
+        cv.drawOval(inner, p); p.pathEffect = null; p.style = Paint.Style.FILL
+        // the words printed on a real table, in an arc
+        val arcR = RectF(g.cx - g.fw * 0.36f, g.cy - g.fh * 0.30f, g.cx + g.fw * 0.36f, g.cy + g.fh * 0.045f)
+        val arc = Path().apply { addArc(arcR, 160f, -140f) }
+        val words = feltWords()
+        val len = android.graphics.PathMeasure(arc, false).length
+        tp.textAlign = Paint.Align.LEFT; tp.typeface = Typeface.DEFAULT_BOLD; tp.letterSpacing = 0.12f
+        tp.textSize = dp(10.5f)
+        val fit = tp.measureText(words)
+        if (fit > len * 0.92f) tp.textSize = tp.textSize * len * 0.92f / fit
+        tp.color = Look.GOLD; tp.alpha = (a * 0.75f).toInt()
+        cv.drawTextOnPath(words, arc, (len - tp.measureText(words)) / 2f, 0f, tp)
+        tp.letterSpacing = 0f; tp.textAlign = Paint.Align.CENTER
+    }
+
+    protected fun drawFace(cv: Canvas, x: Float, y: Float, w: Float, h: Float, card: Int, sx: Float) {
+        cv.save(); cv.translate(x, y); cv.scale(sx, 1f)
+        val r = RectF(-w / 2, -h / 2, w / 2, h / 2)
+        p.style = Paint.Style.FILL; p.color = 0xFFF8F4EA.toInt(); p.alpha = 255
+        p.setShadowLayer(dp(4f), 0f, dp(2f), 0x99000000.toInt())
+        cv.drawRoundRect(r, w * 0.1f, w * 0.1f, p); p.clearShadowLayer()
+        val red = Cards.suit(card) == 1 || Cards.suit(card) == 2
+        val ink = if (red) 0xFFB3263A.toInt() else 0xFF1A1A22.toInt()
+        val name = Cards.name(card)
+        val rank = name.dropLast(1); val suit = name.takeLast(1)
+        tp.color = ink; tp.alpha = 255; tp.typeface = Typeface.DEFAULT_BOLD
+        tp.textAlign = Paint.Align.LEFT
+        tp.textSize = w * 0.30f; cv.drawText(rank, -w / 2 + w * 0.09f, -h / 2 + w * 0.34f, tp)
+        tp.textSize = w * 0.24f; cv.drawText(suit, -w / 2 + w * 0.09f, -h / 2 + w * 0.60f, tp)
+        tp.textAlign = Paint.Align.CENTER
+        if (Cards.rank(card) >= 10) {
+            // J, Q, K: a gold frame with the letter, no drawn people (no CGI people anywhere)
+            p.style = Paint.Style.STROKE; p.strokeWidth = w * 0.03f; p.color = Look.GOLD
+            cv.drawRoundRect(RectF(-w * 0.26f, -h * 0.22f, w * 0.34f, h * 0.36f), w * 0.05f, w * 0.05f, p); p.style = Paint.Style.FILL
+            tp.typeface = Look.SERIF; tp.textSize = w * 0.46f; cv.drawText(rank, w * 0.04f, h * 0.12f, tp)
+            tp.typeface = Typeface.DEFAULT_BOLD; tp.textSize = w * 0.22f; cv.drawText(suit, w * 0.04f, h * 0.30f, tp)
+        } else {
+            tp.textSize = w * 0.56f; cv.drawText(suit, w * 0.06f, h * 0.20f, tp)
+        }
+        cv.restore()
+    }
+
+    protected fun drawBack(cv: Canvas, x: Float, y: Float, w: Float, h: Float, sx: Float, rot: Float) {
+        cv.save(); cv.translate(x, y); cv.rotate(rot); cv.scale(sx, 1f)
+        val r = RectF(-w / 2, -h / 2, w / 2, h / 2)
+        p.style = Paint.Style.FILL; p.color = 0xFF1B2A4A.toInt(); p.alpha = 255
+        p.setShadowLayer(dp(4f), 0f, dp(2f), 0x99000000.toInt())
+        cv.drawRoundRect(r, w * 0.1f, w * 0.1f, p); p.clearShadowLayer()
+        cv.save(); cv.clipRect(RectF(r).apply { inset(w * 0.09f, w * 0.09f) })
+        p.color = 0xFF2C4170.toInt(); p.strokeWidth = w * 0.035f
+        var k = -h; while (k < h + w) { cv.drawLine(-w / 2 + k, -h / 2, -w / 2 + k - h, h / 2, p); cv.drawLine(-w / 2 + k - h, -h / 2, -w / 2 + k, h / 2, p); k += w * 0.16f }
+        cv.restore()
+        p.style = Paint.Style.STROKE; p.strokeWidth = w * 0.03f; p.color = Look.GOLD
+        cv.drawRoundRect(RectF(r).apply { inset(w * 0.09f, w * 0.09f) }, w * 0.06f, w * 0.06f, p)
+        p.style = Paint.Style.FILL
+        cv.restore()
+    }
+
+    /** The bet on the felt as a stack of chips with the number on top. */
+    protected fun drawChips(cv: Canvas, x: Float, y: Float, r: Float, bet: Int) {
+        if (bet <= 0) return
+        val col = when { bet >= 500 -> 0xFF2B2B33.toInt(); bet >= 100 -> 0xFF1E1E26.toInt(); bet >= 50 -> 0xFF8E2A3B.toInt(); else -> 0xFF2D5FB0.toInt() }
+        val layers = (bet / 50).coerceIn(1, 5)
+        for (k in 0 until layers) {
+            val yy = y - k * r * 0.22f
+            p.style = Paint.Style.FILL; p.color = col
+            if (k == 0) p.setShadowLayer(dp(3f), 0f, dp(2f), 0x99000000.toInt())
+            cv.drawOval(RectF(x - r, yy - r * 0.42f, x + r, yy + r * 0.42f), p); p.clearShadowLayer()
+            p.style = Paint.Style.STROKE; p.strokeWidth = r * 0.12f; p.color = Look.GOLD
+            p.pathEffect = DashPathEffect(floatArrayOf(r * 0.35f, r * 0.25f), 0f)
+            cv.drawOval(RectF(x - r * 0.86f, yy - r * 0.34f, x + r * 0.86f, yy + r * 0.34f), p); p.pathEffect = null; p.style = Paint.Style.FILL
+        }
+        tp.color = Color.WHITE; tp.textSize = r * 0.62f; tp.typeface = Typeface.DEFAULT_BOLD; tp.alpha = 255
+        cv.drawText("$bet", x, y - (layers - 1) * r * 0.22f + r * 0.22f, tp)
+    }
+
+    protected fun pill(cv: Canvas, leftX: Float, cy: Float, s: String, gold: Boolean) {
+        tp.textSize = dp(15f); tp.typeface = Typeface.DEFAULT_BOLD
+        val w = tp.measureText(s) + dp(18f); val h = dp(28f)
+        drawPill(cv, RectF(leftX, cy - h / 2, leftX + w, cy + h / 2), s, gold)
+    }
+    protected fun pillCentered(cv: Canvas, cx: Float, cy: Float, s: String, gold: Boolean) {
+        tp.textSize = dp(13f); tp.typeface = Typeface.DEFAULT_BOLD
+        val w = tp.measureText(s) + dp(16f); val h = dp(24f)
+        drawPill(cv, RectF(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2), s, gold)
+    }
+    protected fun drawPill(cv: Canvas, r: RectF, s: String, gold: Boolean) {
+        p.style = Paint.Style.FILL; p.color = 0xCC0B0E17.toInt(); p.alpha = 0xCC
+        cv.drawRoundRect(r, r.height() / 2, r.height() / 2, p)
+        p.style = Paint.Style.STROKE; p.strokeWidth = dp(1f); p.color = if (gold) Look.GOLD else 0x6BFFFFFF
+        cv.drawRoundRect(r, r.height() / 2, r.height() / 2, p); p.style = Paint.Style.FILL
+        tp.color = if (gold) Look.GOLD else Color.WHITE; tp.alpha = 255; tp.textAlign = Paint.Align.CENTER
+        cv.drawText(s, r.centerX(), r.centerY() + tp.textSize * 0.36f, tp)
+    }
+}

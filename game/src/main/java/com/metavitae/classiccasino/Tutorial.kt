@@ -7,8 +7,16 @@ import android.widget.LinearLayout
 
 /** How it works: opens once after the first install, and any time from "How it works" or "?". */
 object Tutorial {
-    fun show(a: Activity, root: FrameLayout, onDone: () -> Unit) {
-        val cards = listOf(
+    const val BLACKJACK = 0; const val HOLDEM = 1
+    fun show(a: Activity, root: FrameLayout, onDone: () -> Unit) = show(a, root, BLACKJACK, onDone)
+    fun show(a: Activity, root: FrameLayout, game: Int, onDone: () -> Unit) {
+        val cards = if (game == HOLDEM) listOf(
+            Triple("◎", a.say("Place the table", "Pon la mesa"), a.say("Aim at a real table top and tap it. Three phone players sit down with you.", "Apunta a una mesa de verdad y tócala. Tres jugadores del teléfono se sientan contigo.")),
+            Triple("♦", a.say("Two cards, five shared", "Dos cartas, cinco para todos"), a.say("Your two cards are only yours. Five cards come face up in the middle, for everyone.", "Tus dos cartas son solo tuyas. En medio salen cinco cartas boca arriba, para todos.")),
+            Triple("●", a.say("Your move", "Tu jugada"), a.say("Check: bet nothing. Call: match the bet. Raise: bet more. Fold: drop out of the hand.", "Paso: no apuestas. Igualo: pones lo mismo. Subo: apuestas más. Me retiro: dejas la mano.")),
+            Triple("♠", a.say("Best five cards win", "Ganan las mejores cinco"), a.say("Use any five of your two and the five shared. The pill over your cards tells you what you have.", "Usa cinco cualesquiera entre tus dos y las cinco de en medio. La etiqueta sobre tus cartas te dice qué tienes.")),
+            Triple("★", a.say("Fun points", "Puntos de diversión"), a.say("Points are just for fun: never money, never traded. You see them at the end of each hand.", "Los puntos son solo para divertirse: nunca dinero, nunca se cambian. Los ves al final de cada mano."))
+        ) else listOf(
             Triple("◎", a.say("Place the table", "Pon la mesa"), a.say("Aim at a real table top and tap it. The felt appears there.", "Apunta a una mesa de verdad y tócala. Ahí aparece el paño.")),
             Triple("●", a.say("Bet", "Apuesta"), a.say("Tap the chips to build your bet, then Deal.", "Toca las fichas para armar tu apuesta y luego Repartir.")),
             Triple("♠", a.say("Get close to 21", "Acércate a 21"), a.say("Carta takes a card, Me planto keeps your hand. Over 21 loses. The house stands on 17.", "Carta te da otra carta, Me planto se queda así. Más de 21 pierde. La casa se planta en 17.")),

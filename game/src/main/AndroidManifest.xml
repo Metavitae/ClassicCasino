@@ -18,6 +18,10 @@
         </activity>
         <!-- exported so CC can test over adb: am start -n com.metavitae.classiccasino/.TableActivity -\-ei auto 5 -->
         <activity android:name=".TableActivity" android:exported="true" android:screenOrientation="portrait" />
+        <!-- exported so CC can test over adb: am start -n com.metavitae.classiccasino/.HoldemActivity -\-ei auto 5 -->
+        <activity android:name=".HoldemActivity" android:exported="true" android:screenOrientation="portrait" />
+        <!-- the Kithe opening: plays at every open of the app, a tap skips it -->
+        <activity android:name=".IntroActivity" android:exported="true" android:screenOrientation="portrait" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" />
         <activity android:name=".LabActivity" android:exported="false" android:screenOrientation="portrait" />
     </application>
 </manifest>

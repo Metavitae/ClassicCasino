@@ -16,7 +16,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 /**
  * Home, laid out like Marblation's (the founder's UI guide): one glass panel with tap-again buttons, the big main
  * button at the bottom, How it works and Lab under it. Three game tiles because there are three games;
- * Blackjack is playable, Hold'em and Roulette come next.
+ * tap one to pick it, Play opens it. Blackjack and Hold'em are playable, Roulette comes next.
  */
 class HomeActivity : ComponentActivity() {
     private lateinit var root: FrameLayout
@@ -26,7 +26,11 @@ class HomeActivity : ComponentActivity() {
         if (!Prefs.flag(this, "tut")) Tutorial.show(this, root) { Prefs.set(this, "tut", true) }
     }
 
-    override fun onCreate(b: Bundle?) { super.onCreate(b); build() }
+    override fun onCreate(b: Bundle?) {
+        super.onCreate(b); Sfx.init(this); build()
+        // the Kithe opening plays at every open of the app (not when coming back from a game); a tap skips it
+        if (b == null && !intent.getBooleanExtra("noIntro", false)) { startActivity(Intent(this, IntroActivity::class.java)); overridePendingTransition(0, 0) }
+    }
 
     private fun dp(v: Float) = Look.dpi(this, v)
 
@@ -45,14 +49,18 @@ class HomeActivity : ComponentActivity() {
         col.addView(label(say("GAME", "JUEGO")), LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(28f); bottomMargin = dp(8f) })
         col.addView(Look.row(this, 10f,
             tile("♠", "Blackjack", null, true),
-            tile("♦", "Hold'em", say("Soon", "Pronto"), false),
+            tile("♦", "Hold'em", null, true),
             tile("◎", say("Roulette", "Ruleta"), say("Soon", "Pronto"), false)
         ))
+        paintTiles()
 
         val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = Look.glass(this@HomeActivity, 20f); setPadding(dp(10f), dp(10f), dp(10f), dp(10f)) }
         panel.addView(Look.row(this, 10f,
             CycleButton(this, say("Language", "Idioma"), listOf("Es" to "Español", "En" to "English"), if (Prefs.spanish(this)) 0 else 1) { i ->
                 getSharedPreferences("casino", MODE_PRIVATE).edit().putBoolean("es", i == 0).apply(); recreate()
+            },
+            CycleButton(this, say("Sound", "Sonido"), listOf("♪" to say("On", "Sí"), "–" to say("Off", "No")), if (Prefs.sound(this)) 0 else 1) { i ->
+                Prefs.setSound(this, i == 0); if (i == 0) Sfx.card(Sfx.CHIP)
             },
             CycleButton(this, say("Look", "Estilo"), listOf("◈" to say("Agent", "Agente")), 0) {
                 Toast.makeText(this, say("More looks later: Mexico, Canada, USA", "Más estilos después: México, Canadá, EE. UU."), Toast.LENGTH_SHORT).show()
@@ -63,9 +71,10 @@ class HomeActivity : ComponentActivity() {
         col.addView(View(this), LinearLayout.LayoutParams(-1, 0, 1f))
         col.addView(Look.text(this, say("Fun points only. Never money.", "Solo puntos de diversión. Nunca dinero."), 12f, false, Look.MUTED).apply { gravity = Gravity.CENTER },
             LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10f) })
-        col.addView(Look.button(this, say("Play", "Jugar"), Look.Kind.GOLD, 19f) { startActivity(Intent(this, TableActivity::class.java)) }.apply { minHeight = dp(60f) })
+        col.addView(Look.button(this, say("Play", "Jugar"), Look.Kind.GOLD, 19f) { play() }.apply { minHeight = dp(60f) })
         val links = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
         links.addView(link(say("How it works", "Cómo se juega")) { Tutorial.show(this, root) {} })
+        links.addView(link(say("▶ Opening", "▶ Apertura")) { startActivity(Intent(this, IntroActivity::class.java)) })
         links.addView(link("Lab") { startActivity(Intent(this, LabActivity::class.java)) })
         col.addView(links, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8f) })
 
@@ -75,6 +84,17 @@ class HomeActivity : ComponentActivity() {
 
     private fun label(s: String) = Look.text(this, s, 11f, true, Look.MUTED).apply { letterSpacing = 0.16f }
 
+    /** Tap a game to pick it (gold edge); Play opens the picked one. The pick is remembered. */
+    private val tiles = ArrayList<TextView>()
+    private fun picked() = getSharedPreferences("casino", MODE_PRIVATE).getInt("game", 0)
+    private fun paintTiles() = tiles.forEachIndexed { i, t ->
+        val on = t.tag == true
+        val sel = on && i == picked()
+        t.background = Look.glass(this, 18f, if (sel) 0x40D9B46A else Look.GLASS, if (sel) Look.GOLD else Look.EDGE)
+        t.alpha = if (on) 1f else 0.6f
+    }
+    private fun play() = startActivity(Intent(this, if (picked() == 1) HoldemActivity::class.java else TableActivity::class.java))
+
     private fun tile(sym: String, name: String, soon: String?, on: Boolean) = TextView(this).apply {
         val all = if (soon == null) "$sym\n$name" else "$sym\n$name\n$soon"
         text = android.text.SpannableString(all).apply {
@@ -83,12 +103,15 @@ class HomeActivity : ComponentActivity() {
         }
         textSize = 14f; typeface = android.graphics.Typeface.DEFAULT_BOLD; setTextColor(if (sym == "♦") 0xFFE9A0AD.toInt() else Color.WHITE)
         gravity = Gravity.CENTER; setPadding(dp(4f), dp(14f), dp(4f), dp(14f)); minHeight = dp(108f)
-        background = Look.glass(this@HomeActivity, 18f, if (on) 0x40D9B46A else Look.GLASS, if (on) Look.GOLD else Look.EDGE)
-        alpha = if (on) 1f else 0.6f
+        tag = on
+        val index = tiles.size
+        tiles.add(this)
         pressable()
         setOnClickListener {
-            if (on) startActivity(Intent(this@HomeActivity, TableActivity::class.java))
-            else Toast.makeText(this@HomeActivity, say("Coming next. Blackjack first.", "Viene después. Primero Blackjack."), Toast.LENGTH_SHORT).show()
+            if (!on) { Toast.makeText(this@HomeActivity, say("Coming next.", "Viene después."), Toast.LENGTH_SHORT).show(); return@setOnClickListener }
+            performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+            // tapping the picked game again opens it
+            if (picked() == index) play() else { getSharedPreferences("casino", MODE_PRIVATE).edit().putInt("game", index).apply(); paintTiles() }
         }
     }
 

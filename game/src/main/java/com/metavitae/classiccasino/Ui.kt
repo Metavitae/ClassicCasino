@@ -34,19 +34,24 @@ object Prefs {
     fun setPoints(c: Context, v: Int) = p(c).edit().putInt("points", v).apply()
     fun lastBet(c: Context) = p(c).getInt("bet", 50)
     fun setLastBet(c: Context, v: Int) = p(c).edit().putInt("bet", v).apply()
+    fun sound(c: Context) = p(c).getBoolean("sound", true)
+    fun setSound(c: Context, v: Boolean) = p(c).edit().putBoolean("sound", v).apply()
 }
 
 /** English or Spanish. The Spanish is written as Spanish, not translated word for word. */
 fun Context.say(en: String, es: String) = if (Prefs.spanish(this)) es else en
 
-/** The diary: plain lines in Android/data/com.metavitae.classiccasino/files/blackjack.txt (only game steps, never pictures). */
+/**
+ * The diaries: plain lines in Android/data/com.metavitae.classiccasino/files/ (only game steps, never pictures):
+ * blackjack.txt, holdem.txt, and app.txt for the opening and the rest.
+ */
 object Diary {
-    fun file(c: Context) = File(c.getExternalFilesDir(null), "blackjack.txt")
-    fun write(c: Context, lines: List<String>) {
+    fun file(c: Context, name: String = "blackjack.txt") = File(c.getExternalFilesDir(null), name)
+    fun write(c: Context, lines: List<String>, name: String = "blackjack.txt") {
         if (lines.isEmpty()) return
         runCatching {
             val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
-            file(c).appendText(lines.joinToString("") { "$stamp  $it\n" })
+            file(c, name).appendText(lines.joinToString("") { "$stamp  $it\n" })
         }
     }
 }

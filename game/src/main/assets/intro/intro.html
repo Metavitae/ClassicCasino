@@ -1,0 +1,303 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Kithe presents Classic Casino</title>
+<style>
+  html,body{margin:0;height:100%;background:#2a1640;overflow:hidden;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-user-select:none;user-select:none}
+  #all{position:fixed;inset:0;transition:opacity .3s ease}
+  canvas{display:block;position:absolute;inset:0}
+  .t{position:absolute;left:0;right:0;text-align:center;pointer-events:none;opacity:0;transition:opacity .35s ease}
+  #presents{top:22%;font-size:19px;letter-spacing:.42em;font-weight:800;color:#fff7e0;
+    text-shadow:0 2px 0 rgba(120,40,60,.55),0 0 16px rgba(255,220,150,.8)}
+  #skip{bottom:5%;font-size:12px;letter-spacing:.12em;color:rgba(255,245,230,.9);
+    display:inline-block;width:auto;left:50%;right:auto;transform:translateX(-50%);padding:7px 14px;border-radius:14px;
+    background:linear-gradient(135deg,rgba(255,255,255,.28),rgba(255,255,255,.12));border:1px solid rgba(255,255,255,.55)}
+</style></head>
+<body><div id="all">
+<div id="presents" class="t">KITHE PRESENTS</div>
+<div id="skip" class="t">tap to skip</div>
+</div>
+<script src="three.min.js"></script>
+<script>
+'use strict';
+/* Classic Casino's Kithe opening (CC, 2026-11-17; the Marblation pattern: three.js 3D, plays at every open, tap skips,
+   happy tune on real instruments). About 10.5 s, light for the POCO: no transmission, no blur, no post effects.
+   0.4 s  Kithe's K spins in over a green felt, under a warm sunset sky
+   2.6 s  KITHE PRESENTS; the K folds into a card
+   4.0 s  five cards fan out and flip one by one: a royal flush in hearts (the swing starts)
+   6.0 s  a rain of chips bounces on the felt
+   7.6 s  CLASSIC CASINO pops up letter by letter, gold; confetti and the last chord */
+const Q = new URLSearchParams(location.search);
+const ES = Q.get('es') === '1', MUTE = Q.get('mute') === '1', CALM = Q.get('calm') === '1';
+const END = 10.6;
+const AT = Q.has('at') ? parseFloat(Q.get('at')) : (CALM ? 9.9 : -1);   // tests freeze the clock; calm mode shows the still title
+if (ES) { document.getElementById('presents').textContent = 'KITHE PRESENTA'; document.getElementById('skip').textContent = 'toca para saltar'; }
+const B = window.Kithe || { note(){}, done(){}, skip(){}, stats(){} };
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+renderer.setSize(innerWidth, innerHeight);
+renderer.outputEncoding = THREE.sRGBEncoding;
+document.getElementById('all').prepend(renderer.domElement);
+const scene = new THREE.Scene();
+// happy, not a dark casino: a warm sunset (violet, rose, gold) behind a bright green felt
+{ const c = document.createElement('canvas'); c.width = 4; c.height = 256; const x = c.getContext('2d'); const g = x.createLinearGradient(0, 0, 0, 256);
+  g.addColorStop(0, '#6a3cc8'); g.addColorStop(.35, '#ff6f9a'); g.addColorStop(.62, '#ffc46b'); g.addColorStop(1, '#ffe7a8'); x.fillStyle = g; x.fillRect(0, 0, 4, 256);
+  const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; scene.background = t; }
+const ASPECT = () => innerWidth / innerHeight;
+const FIT = () => Math.max(1, 0.62 / ASPECT());     // portrait phones see less width: step the camera back
+const cam = new THREE.PerspectiveCamera(42, ASPECT(), 0.05, 60);
+addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); cam.aspect = ASPECT(); cam.updateProjectionMatrix(); });
+const halfW = d => d * Math.tan(21 * Math.PI / 180) * ASPECT();
+
+scene.add(new THREE.AmbientLight('#ffffff', 0.45));
+const sun = new THREE.DirectionalLight('#fff3dc', 1.0); sun.position.set(-2, 5, 4); scene.add(sun);
+const warm = new THREE.PointLight('#ffb36b', 0.8, 14); warm.position.set(2.5, 3, 2); scene.add(warm);
+
+/* ---------- the felt: a round bar table top ---------- */
+const felt = new THREE.Mesh(new THREE.CircleGeometry(3.4, 64), new THREE.MeshLambertMaterial({ color: '#0e5e45' }));
+felt.rotation.x = -Math.PI / 2; scene.add(felt);
+const rim = new THREE.Mesh(new THREE.TorusGeometry(3.4, 0.12, 12, 80), new THREE.MeshPhongMaterial({ color: '#7a4a28', shininess: 60, specular: '#ffd8a0' }));
+rim.rotation.x = -Math.PI / 2; rim.position.y = 0.02; scene.add(rim);
+const ring = new THREE.Mesh(new THREE.RingGeometry(2.55, 2.6, 80), new THREE.MeshBasicMaterial({ color: '#f0d394' }));
+ring.rotation.x = -Math.PI / 2; ring.position.y = 0.005; scene.add(ring);
+
+/* ---------- Kithe's K: the same four extruded shapes as the Kithe 3D logo ---------- */
+const S = 200, CX = 512, CY = 511.5, mx = v => (v - CX) / S, my = v => (CY - v) / S;
+function roundedRect(x0, y0, x1, y1, r) { const s = new THREE.Shape(); s.moveTo(x0 + r.tl, y1); s.lineTo(x1 - r.tr, y1); if (r.tr) s.quadraticCurveTo(x1, y1, x1, y1 - r.tr); else s.lineTo(x1, y1); s.lineTo(x1, y0 + r.br); if (r.br) s.quadraticCurveTo(x1, y0, x1 - r.br, y0); else s.lineTo(x1, y0); s.lineTo(x0 + r.bl, y0); if (r.bl) s.quadraticCurveTo(x0, y0, x0, y0 + r.bl); else s.lineTo(x0, y0); s.lineTo(x0, y1 - r.tl); if (r.tl) s.quadraticCurveTo(x0, y1, x0 + r.tl, y1); else s.lineTo(x0, y1); s.closePath(); return s; }
+function petal(tip, corner, c1, c2) { const s = new THREE.Shape(); s.moveTo(tip[0], tip[1]); s.quadraticCurveTo(c1[0], c1[1], corner[0], corner[1]); s.quadraticCurveTo(c2[0], c2[1], tip[0], tip[1]); s.closePath(); return s; }
+const EX = { depth: 0.17, bevelEnabled: true, bevelThickness: 0.018, bevelSize: 0.018, bevelOffset: 0, bevelSegments: 2, curveSegments: 18 };
+const RR = 70 / S, RB = 55 / S, RS = 8 / S, KL = mx(360), KM = mx(468), KT = my(363), KB = my(660);
+const kParts = [
+  { s: roundedRect(KL, 0, KM, KT, { tl: RS, tr: RR, br: 0, bl: 0 }), c: '#2c8b9c' },
+  { s: roundedRect(KL, KB, KM, 0, { tl: 0, tr: 0, br: RR, bl: RB }), c: '#1b5c7d' },
+  { s: petal([KM, 0], [mx(668), KT], [mx(668), 0], [KM, KT]), c: '#35b77e' },
+  { s: petal([KM, 0], [mx(668), KB], [mx(668), 0], [KM, KB]), c: '#2c8f73' },
+];
+const kithe = new THREE.Group(), kin = new THREE.Group();
+const kMats = [];
+kParts.forEach((p, i) => { const g = new THREE.ExtrudeGeometry(p.s, EX); g.translate(0, 0, -EX.depth / 2); const mt = new THREE.MeshPhongMaterial({ color: p.c, shininess: 80, specular: '#99ccbb', transparent: true }); kMats.push(mt); const m = new THREE.Mesh(g, mt); m.position.z = i * 0.0012; kin.add(m); });
+{ const bb = new THREE.Box3().setFromObject(kin), c = bb.getCenter(new THREE.Vector3()); kin.position.set(-c.x, -c.y, -c.z); }
+kithe.add(kin); scene.add(kithe);
+
+/* ---------- the cards ---------- */
+const CW = 0.62, CH = 0.88;
+function cardTex(paint) { const c = document.createElement('canvas'); c.width = 256; c.height = 364; const x = c.getContext('2d'); paint(x, 256, 364); const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; t.anisotropy = 4; return t; }
+function rr(x, X, Y, W, H, R) { x.beginPath(); x.moveTo(X + R, Y); x.arcTo(X + W, Y, X + W, Y + H, R); x.arcTo(X + W, Y + H, X, Y + H, R); x.arcTo(X, Y + H, X, Y, R); x.arcTo(X, Y, X + W, Y, R); x.closePath(); }
+const backTex = cardTex((x, w, h) => {
+  x.fillStyle = '#1b2a4a'; rr(x, 0, 0, w, h, 22); x.fill();
+  x.save(); rr(x, 16, 16, w - 32, h - 32, 14); x.clip(); x.strokeStyle = '#2c4170'; x.lineWidth = 7;
+  for (let k = -h; k < w + h; k += 26) { x.beginPath(); x.moveTo(k, 0); x.lineTo(k - h, h); x.stroke(); x.beginPath(); x.moveTo(k - h, 0); x.lineTo(k, h); x.stroke(); }
+  x.restore(); x.strokeStyle = '#d9b46a'; x.lineWidth = 6; rr(x, 16, 16, w - 32, h - 32, 14); x.stroke();
+  x.fillStyle = '#d9b46a'; x.beginPath(); x.arc(w / 2, h / 2, 46, 0, Math.PI * 2); x.fill();
+  x.fillStyle = '#1b2a4a'; x.font = 'italic 900 64px Georgia,serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('K', w / 2, h / 2 + 4);
+});
+function faceTex(rank) { return cardTex((x, w, h) => {
+  x.fillStyle = '#f8f4ea'; rr(x, 0, 0, w, h, 22); x.fill();
+  x.fillStyle = '#c8243c'; x.textAlign = 'left'; x.textBaseline = 'alphabetic';
+  x.font = '900 70px system-ui,Roboto,sans-serif'; x.fillText(rank, 18, 78);
+  x.font = '900 52px system-ui,Roboto,sans-serif'; x.fillText('♥', 20, 132);
+  x.textAlign = 'center';
+  if (rank === 'J' || rank === 'Q' || rank === 'K') {
+    x.strokeStyle = '#d9b46a'; x.lineWidth = 7; rr(x, 66, 110, 150, 200, 14); x.stroke();
+    x.font = 'italic 900 120px Georgia,serif'; x.fillText(rank, 141, 250);
+  } else { x.font = '900 170px system-ui,Roboto,sans-serif'; x.fillText('♥', 138, 270); }
+}); }
+const edgeMat = new THREE.MeshPhongMaterial({ color: '#f2ede0' });
+const backMat = new THREE.MeshPhongMaterial({ map: backTex, shininess: 40 });
+const cardGeo = new THREE.BoxGeometry(CW, CH, 0.012);
+const RANKS = ['10', 'J', 'Q', 'K', 'A'];
+const cards = RANKS.map(r => { const m = new THREE.Mesh(cardGeo, [edgeMat, edgeMat, edgeMat, edgeMat, new THREE.MeshPhongMaterial({ map: faceTex(r), shininess: 40 }), backMat]); m.visible = false; scene.add(m); return m; });
+
+/* ---------- the chips ---------- */
+const CHIP_COLS = ['#d23a4f', '#2d6fd0', '#1e1e26', '#e8b23a', '#2fb39a', '#8a3fd0'];
+function chipTop(col) { const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d');
+  x.fillStyle = col; x.beginPath(); x.arc(64, 64, 64, 0, Math.PI * 2); x.fill();
+  x.strokeStyle = '#ffffff'; x.lineWidth = 14; x.setLineDash([16, 14]); x.beginPath(); x.arc(64, 64, 54, 0, Math.PI * 2); x.stroke(); x.setLineDash([]);
+  x.strokeStyle = 'rgba(255,255,255,.7)'; x.lineWidth = 3; x.beginPath(); x.arc(64, 64, 34, 0, Math.PI * 2); x.stroke();
+  const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; return t; }
+const chipGeo = new THREE.CylinderGeometry(0.2, 0.2, 0.05, 28);
+const chipMats = CHIP_COLS.map(col => { const top = new THREE.MeshPhongMaterial({ map: chipTop(col), shininess: 70 }); return [new THREE.MeshPhongMaterial({ color: col, shininess: 70 }), top, top]; });
+// a seeded random so every opening looks the same (and tests can freeze any moment)
+let seed = 7; const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+const NCHIP = 28, chips = [];
+for (let i = 0; i < NCHIP; i++) {
+  const m = new THREE.Mesh(chipGeo, chipMats[i % CHIP_COLS.length]); m.visible = false; scene.add(m);
+  const a = rnd() * Math.PI * 2, r = 0.6 + rnd() * 1.7;
+  chips.push({ m, x: Math.cos(a) * r, z: Math.sin(a) * r * 0.75 + 0.2, h: 3.5 + rnd() * 2.5, at: 6.0 + i * 0.045 + rnd() * 0.12, tilt: (rnd() - .5) * 1.2, spin: (rnd() - .5) * 8, rest: 0.025 + (i % 4 === 0 ? 0.05 : 0) });
+}
+/* a chip dropped from height h with gravity, bouncing with 40% of its speed each time: height above rest at time tt */
+function bounce(h, tt) {
+  const g = 14; let v = Math.sqrt(2 * g * h), t1 = v / g;   // fall time
+  if (tt < t1) return { y: h - 0.5 * g * tt * tt, hits: 0 };
+  tt -= t1; v *= 0.4; let hits = 1;
+  while (v > 0.25) { const air = 2 * v / g; if (tt < air) return { y: v * tt - 0.5 * g * tt * tt, hits }; tt -= air; v *= 0.4; hits++; }
+  return { y: 0, hits };
+}
+
+/* ---------- CLASSIC CASINO: gold letters ---------- */
+function letterTex(ch) { const c = document.createElement('canvas'); c.width = 128; c.height = 160; const x = c.getContext('2d');
+  x.font = 'italic 900 130px Georgia,"Times New Roman",serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.lineJoin = 'round';
+  x.lineWidth = 16; x.strokeStyle = 'rgba(70,20,40,.9)'; x.strokeText(ch, 64, 86);
+  const g = x.createLinearGradient(0, 30, 0, 140); g.addColorStop(0, '#fff3c4'); g.addColorStop(.5, '#f0c860'); g.addColorStop(1, '#c8902e'); x.fillStyle = g; x.fillText(ch, 64, 86);
+  const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; return t; }
+const ROWS = ['CLASSIC', 'CASINO'];
+const letters = [];
+// each letter as wide as it really is (an I is narrow), so the words read evenly
+const meas = document.createElement('canvas').getContext('2d'); meas.font = 'italic 900 130px Georgia,"Times New Roman",serif';
+const ROWW = ROWS.map(w => [...w].reduce((s, ch) => s + meas.measureText(ch).width / 128 * 0.92, 0));
+ROWS.forEach((word, row) => { let x = -ROWW[row] / 2; [...word].forEach((ch, i) => {
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: letterTex(ch), transparent: true, depthTest: false }));
+  sp.renderOrder = 10; sp.visible = false; scene.add(sp);
+  const adv = meas.measureText(ch).width / 128 * 0.92;
+  letters.push({ sp, row, i, n: word.length, u: x + adv / 2, at: 7.6 + letters.length * 0.075 }); x += adv;
+}); });
+
+/* ---------- confetti when the title lands (one draw call) ---------- */
+const CONF_COLS = ['#ff3d7f', '#ffb020', '#3df2ff', '#7cff6b', '#b98cff', '#ffe14d', '#ffffff'];
+const NCONF = 150, confPos = new Float32Array(NCONF * 3), confCol = new Float32Array(NCONF * 3), confVel = [];
+for (let i = 0; i < NCONF; i++) { const c = new THREE.Color(CONF_COLS[i % CONF_COLS.length]); confCol.set([c.r, c.g, c.b], i * 3); confVel.push([(rnd() - .5) * 3.6, 2.4 + rnd() * 2.6, (rnd() - .5) * 1.4]); }
+const confGeo = new THREE.BufferGeometry(); confGeo.setAttribute('position', new THREE.BufferAttribute(confPos, 3)); confGeo.setAttribute('color', new THREE.BufferAttribute(confCol, 3));
+const confetti = new THREE.Points(confGeo, new THREE.PointsMaterial({ size: 0.08, vertexColors: true })); confetti.visible = false; scene.add(confetti);
+const CONF_AT = 8.55;
+
+/* ---------- the tune: an original swing at 132 bpm in C, played note by note on real instruments (CC0).
+   A harp runs in with the K, strings hold under KITHE PRESENTS, then the band: walking upright bass, ride and hi-hat,
+   piano comping, a tenor sax line; a glockenspiel note for each gold letter; a crash and the last chord. ---------- */
+const TUNE = [];
+const N = (t, i, m, v) => TUNE.push([t, i, m, v]);
+[60, 64, 67, 71, 72, 76].forEach((m, k) => N(0.45 + k * 0.17, 'harp', m, 0.5));
+[60, 64, 67, 71].forEach(m => N(2.7, 'strings', m, 0.26)); N(2.7, 'triangle', 0, 0.3);
+N(3.75, 'shuffle', 0, 0.55);
+{ const S0 = 4.0, BT = 60 / 132, LONG = BT * 2 / 3;    // swing: the second eighth comes late
+  const at = b => S0 + Math.floor(b) * BT + (b % 1 > 0.5 ? LONG : (b % 1) * BT);
+  const bass = [36, 40, 43, 45,  38, 41, 43, 47,  48, 43, 40, 38];
+  bass.forEach((m, b) => N(S0 + b * BT, 'upbass', m, 0.75));
+  for (let b = 0; b < 12; b++) {
+    N(S0 + b * BT, 'ride', 0, b % 2 ? 0.32 : 0.4);
+    if (b % 2) { N(S0 + b * BT, 'hat', 0, 0.35); N(S0 + b * BT - BT + LONG, 'ride', 0, 0.22); }
+  }
+  // piano: short chords on the "and" of 2 and 4 (the Charleston feel)
+  const comp = [[1.667, [64, 67, 69, 72]], [3.667, [64, 67, 69, 72]], [5.667, [65, 69, 72, 74]], [7.667, [65, 71, 74, 77]], [9.667, [64, 67, 71, 74]]];
+  comp.forEach(([b, ch]) => ch.forEach(m => N(at(b), 'piano', m, 0.26)));
+  // the sax line
+  const mel = [[0, 67], [0.667, 69], [1, 72], [1.667, 69], [2, 67], [2.667, 64], [3, 67],
+               [4, 65], [4.667, 69], [5, 72], [5.667, 74], [6, 77], [6.667, 74], [7, 71],
+               [8, 72], [8.667, 76], [9, 79], [10, 76], [10.667, 74], [11, 72]];
+  mel.forEach(([b, m]) => N(at(b), 'sax', m, 0.55));
+  // light snare comping and a roll into the chips
+  [[2.667, .25], [6.667, .25], [10.667, .3]].forEach(([b, v]) => N(at(b), 'snare', 0, v));
+  N(5.7, 'roll', 0, 0.4);
+  const tEnd = S0 + 12 * BT;   // the last chord with the crash
+  N(tEnd, 'crash', 0, 0.55); N(tEnd, 'kick', 0, 0.7); N(tEnd, 'upbass', 36, 0.8);
+  [60, 64, 67, 69, 72].forEach(m => N(tEnd, 'piano', m, 0.4)); N(tEnd, 'trumpet', 72, 0.55); N(tEnd, 'sax', 76, 0.5);
+}
+// the cards: dealt out, then each one flips
+for (let i = 0; i < 5; i++) { N(4.05 + i * 0.09, i % 2 ? 'deal2' : 'deal', 0, 0.55); N(4.75 + i * 0.22, 'flip', 0, 0.6); }
+// the gold letters: one glockenspiel note each, up the C major scale
+const GL = [76, 77, 79, 81, 83, 84, 86, 84, 86, 88, 89, 91, 93];
+letters.forEach((l, k) => N(l.at, 'glock', GL[k], 0.32));
+TUNE.sort((a, b) => a[0] - b[0]);
+let tuneAt = 0;
+function playTune(t) {
+  if (MUTE || AT >= 0 || leaving) return;
+  while (tuneAt < TUNE.length && TUNE[tuneAt][0] <= t) { const [, i, m, v] = TUNE[tuneAt++]; try { B.note(i, m, v); } catch (e) { } }
+}
+const chipSound = new Set();
+
+/* ---------- time ---------- */
+const ease = t => t < 0 ? 0 : t > 1 ? 1 : t * t * (3 - 2 * t);
+const seg = (t, a, b) => ease((t - a) / (b - a));
+const back = t => { t = Math.min(1, Math.max(0, t)); const s = 1.9; return 1 + (s + 1) * Math.pow(t - 1, 3) + s * Math.pow(t - 1, 2); };
+
+const t0 = performance.now();
+let frames = 0, slow = 0, last = t0, leaving = false;
+function frame(now) {
+  const t = AT >= 0 ? AT : (now - t0) / 1000;
+  const dt = (now - last) / 1000; last = now; frames++; if (dt > 0.034) slow++;
+  playTune(t);
+  const fit = FIT();
+
+  // camera: a slow drift in over the table, then back to frame the title
+  const dIn = seg(t, 0, 3.4), dOut = seg(t, 6.6, 8.2);
+  const camZ = (6.2 - 1.2 * dIn + 0.9 * dOut) * fit, camY = 2.4 - 0.4 * dIn + 0.6 * dOut;
+  cam.position.set(Math.sin(t * 0.25) * 0.25, camY, camZ);
+  cam.lookAt(0, 1.0 + 0.45 * dOut, 0);
+
+  // ---- 0.4 to 3.6 s: the K spins in, bobs while KITHE PRESENTS shows, then folds into a card
+  const kIn = seg(t, 0.35, 2.3), kFold = seg(t, 3.45, 3.95);
+  kithe.visible = t < 3.95;
+  kithe.position.set(0, 1.25 + (1 - kIn) * 2.2 + Math.sin(t * 2.2) * 0.05 * kIn, -3 * (1 - kIn));
+  kithe.rotation.set(0, (1 - kIn) * Math.PI * 4 + Math.sin(t * 1.3) * 0.25 * kIn, 0);
+  const ks = 0.55 * kIn * (1 - kFold) + 0.0001;
+  kithe.scale.set(ks * (1 - 0.7 * kFold), ks, ks);
+  kMats.forEach(m => m.opacity = 1 - kFold);
+  document.getElementById('presents').style.opacity = (t > 2.55 && t < 3.7) ? 1 : 0;
+
+  // ---- 3.8 to 6.0 s: five cards fan out from where the K was, then flip one by one into a royal flush
+  const lift = seg(t, 7.0, 7.9);
+  // five cards side by side, a little overlapped, always inside the screen's width
+  const CS = Math.min(1, 1.8 * halfW(Math.hypot(cam.position.z, cam.position.y - 1.2)) / (4.6 * CW)), FANX = 0.9 * CW * CS;   // later they settle lower so the title has room
+  for (let i = 0; i < 5; i++) {
+    const c = cards[i];
+    c.visible = t >= 3.8;
+    if (!c.visible) continue;
+    const fan = seg(t, 3.95 + i * 0.09, 4.5 + i * 0.09);
+    const a = (i - 2) * 0.2 * fan;
+    const fx = (i - 2) * FANX * fan, fy = 1.25 - Math.abs(i - 2) * 0.06 * fan;
+    c.position.set(fx, fy - 0.62 * lift, 0.01 * i + 0.5 * lift);
+    const flip = seg(t, 4.7 + i * 0.22, 4.98 + i * 0.22);
+    c.rotation.set(-0.55 * lift, Math.PI * (1 - flip), -a);
+    const s = 0.4 + 0.6 * seg(t, 3.8, 4.1);
+    c.scale.setScalar(s * CS * (1 - 0.1 * lift));
+    // a little hop when its face lands
+    c.position.y += Math.sin(Math.min(1, Math.max(0, (t - 4.98 - i * 0.22) / 0.25)) * Math.PI) * 0.06;
+  }
+
+  // ---- 6.0 s on: chips rain down and bounce on the felt
+  for (let k = 0; k < NCHIP; k++) {
+    const o = chips[k], tt = t - o.at;
+    o.m.visible = tt > 0;
+    if (tt <= 0) continue;
+    const b = bounce(o.h, tt);
+    o.m.position.set(o.x, o.rest + b.y, o.z);
+    const settle = Math.max(0, 1 - tt / 1.4);
+    o.m.rotation.set(o.tilt * settle, o.spin * Math.min(tt, 1.2), o.tilt * 0.5 * settle);
+    if (b.hits > 0 && !chipSound.has(k) && k % 3 === 0 && AT < 0 && !MUTE) { chipSound.add(k); try { B.note(['chip', 'chip2', 'chip3'][k % 3], 0, 0.5); } catch (e) { } }
+  }
+
+  // ---- 7.6 s on: CLASSIC CASINO, letter by letter, with a bounce; then a happy wave runs along
+  const hw = halfW(Math.hypot(cam.position.z, cam.position.y - 2.0));
+  const LW = Math.min(0.62, 1.55 * hw / Math.max(...ROWW));
+  for (const l of letters) {
+    const tt = t - l.at;
+    l.sp.visible = tt > 0;
+    if (tt <= 0) continue;
+    const pop = back(tt / 0.32);
+    const wave = t > 9 ? Math.abs(Math.sin(t * 5 - (l.row * 7 + l.i) * 0.5)) * 0.05 : 0;
+    l.sp.position.set(l.u * LW, 2.55 - l.row * LW * 1.15 + (1 - Math.min(1, tt / 0.32)) * 0.5 + wave, 0.6);
+    l.sp.scale.set(LW * pop, LW * 1.25 * pop, 1);
+  }
+  // confetti pops up from behind the title and floats down
+  const ct = t - CONF_AT; confetti.visible = ct > 0;
+  if (ct > 0) { for (let i = 0; i < NCONF; i++) { const v = confVel[i], tt = Math.min(ct, 3); confPos[i * 3] = v[0] * tt; confPos[i * 3 + 1] = 1.6 + v[1] * tt - 2.2 * tt * tt + Math.sin(tt * 6 + i) * 0.05; confPos[i * 3 + 2] = v[2] * tt; } confGeo.attributes.position.needsUpdate = true; }
+
+  document.getElementById('skip').style.opacity = (t > 0.6 && t < END - 0.5) ? 1 : 0;
+  renderer.render(scene, cam);
+  if (AT < 0 && t >= END && !leaving) { leave(false); return; }
+  if (AT >= 0) { window.__ready = true; return; }
+  requestAnimationFrame(frame);
+}
+function leave(skipped) {
+  if (leaving) return; leaving = true;
+  try { B.stats(JSON.stringify({ frames, slow, skipped, secs: ((performance.now() - t0) / 1000).toFixed(1) })); } catch (e) { }
+  if (skipped) B.skip();
+  document.getElementById('all').style.opacity = 0;
+  setTimeout(() => B.done(), 320);
+}
+addEventListener('pointerdown', () => leave(true));
+if (CALM) {
+  requestAnimationFrame(() => { frame(performance.now()); });
+  setTimeout(() => leave(false), 1800);
+} else requestAnimationFrame(frame);
+</script>
+</body></html>

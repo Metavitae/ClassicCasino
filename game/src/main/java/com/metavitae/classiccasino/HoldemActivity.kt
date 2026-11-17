@@ -1,0 +1,312 @@
+package com.metavitae.classiccasino
+
+import android.graphics.Color
+import android.os.Bundle
+import android.os.SystemClock
+import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.View
+import android.view.animation.PathInterpolator
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import com.metavitae.classiccasino.engine.Holdem
+import com.metavitae.classiccasino.engine.HoldemBot
+import com.metavitae.classiccasino.engine.Poker
+
+/**
+ * Texas Hold'em: you and three phone players (careful, bold, bluffer), no dealer. Later, friends' phones take the
+ * phone players' seats. Fun points only; your points show only on the card at the end of each hand (founder, Nov 16).
+ * Test door for CC: am start -n com.metavitae.classiccasino/.HoldemActivity --ei auto 5   (plays 5 hands for you)
+ */
+class HoldemActivity : FeltActivity() {
+    private enum class Stage { PLACE, PLAY, RESULT }
+    private var stage = Stage.PLACE
+
+    private lateinit var game: Holdem
+    private lateinit var hv: HoldemView
+    private lateinit var placePanel: LinearLayout
+    private lateinit var playPanel: LinearLayout
+    private lateinit var raiseRow: LinearLayout
+    private lateinit var minBtn: TextView
+    private lateinit var potBtn: TextView
+    private lateinit var allBtn: TextView
+    private lateinit var foldBtn: TextView
+    private lateinit var callBtn: TextView
+    private var resultCard: View? = null
+    private var recordAt = 0
+    private var startPoints = 0
+    private var botPending = false
+
+    private val names = listOf("Vera", "Rafa", "Nico", "Lola", "Teo", "Iris", "Bruno", "Sofía", "Max", "Inés")
+    private var nextName = 3
+
+    override val felt: FeltView get() = hv
+    override val diaryName = "holdem.txt"
+    override fun placingNow() = stage == Stage.PLACE
+    override fun help() = Tutorial.show(this, root, Tutorial.HOLDEM) {}
+
+    override fun onCreate(b: Bundle?) {
+        super.onCreate(b)
+        game = Holdem(System.nanoTime())
+        game.sit(say("You", "Tú"), true, HoldemBot.CAREFUL, Prefs.points(this))
+        game.sit(names[0], false, HoldemBot.CAREFUL, Holdem.START)
+        game.sit(names[1], false, HoldemBot.BOLD, Holdem.START)
+        game.sit(names[2], false, HoldemBot.BLUFFER, Holdem.START)
+
+        hv = HoldemView(this).apply { game = this@HoldemActivity.game; labels = { i -> label(i) } }
+        buildFelt()
+        hv.onPlaced = { refresh() }
+        hv.onIdle = { onCardsShown() }
+        buildPanels()
+        setContentView(root)
+
+        decideAr(0, intent.getBooleanExtra("lite", false))
+        go(Stage.PLACE)
+        if (!Prefs.flag(this, "tut_holdem")) { Prefs.set(this, "tut_holdem", true); Tutorial.show(this, root, Tutorial.HOLDEM) {} }
+        intent.getIntExtra("auto", 0).let { if (it > 0) { autoLeft = it; ui.postDelayed(autoTick, 1500) } }
+    }
+
+    private fun style(s: Int) = when (s) { HoldemBot.CAREFUL -> say("careful", "cuidadosa"); HoldemBot.BOLD -> say("bold", "atrevido"); else -> say("bluffer", "farolero") }
+    private fun label(i: Int): String { val p = game.seats[i]; return p.name + " · " + style(p.style) }
+
+    // ------------------------------------------------------------------ screen parts
+    private fun buildPanels() {
+        val bottom = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14f), 0, dp(14f), dp(18f)) }
+        root.addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+
+        placePanel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        placePanel.addView(Look.row(this, 10f,
+            Look.button(this, say("Move", "Mover"), Look.Kind.TEAL) { moveTable() },
+            Look.button(this, say("Place table", "Poner la mesa"), Look.Kind.GOLD) { placed() }
+        ).apply { (getChildAt(1).layoutParams as LinearLayout.LayoutParams).weight = 2f })
+        bottom.addView(placePanel)
+
+        // play: raises (rarer) smaller on top, the two everyday moves in thumb reach
+        playPanel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        minBtn = Look.button(this, "", Look.Kind.GLASS, 13f) { raise(game.minRaiseTo()) }
+        potBtn = Look.button(this, "", Look.Kind.GLASS, 13f) { raise(potRaise()) }
+        allBtn = Look.button(this, Look.twoLine(say("All in", "Todo"), say("Todo", "All in")), Look.Kind.GLASS, 13f) { move(Holdem.Move.ALLIN, 0) }
+        raiseRow = Look.row(this, 8f, minBtn, potBtn, allBtn)
+        playPanel.addView(raiseRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10f) })
+        foldBtn = Look.button(this, Look.twoLine(say("Fold", "Me retiro"), say("Me retiro", "Fold")), Look.Kind.TEAL, 17f) { move(Holdem.Move.FOLD, 0) }
+        callBtn = Look.button(this, "", Look.Kind.GOLD, 17f) { move(if (game.allowed().contains(Holdem.Move.CHECK)) Holdem.Move.CHECK else if (game.allowed().contains(Holdem.Move.CALL)) Holdem.Move.CALL else Holdem.Move.ALLIN, 0) }
+        playPanel.addView(Look.row(this, 10f, foldBtn, callBtn).apply {
+            listOf(foldBtn, callBtn).forEach { it.minHeight = dp(64f) }
+            (getChildAt(1).layoutParams as LinearLayout.LayoutParams).weight = 1.6f
+        })
+        bottom.addView(playPanel)
+    }
+
+    /** A pot-sized raise: call, then raise by the whole pot. */
+    private fun potRaise(): Int {
+        val call = game.toCall(0)
+        val to = game.currentBet() + ((game.pot() + call) / Holdem.STEP) * Holdem.STEP
+        return maxOf(to, game.minRaiseTo())
+    }
+
+    // ------------------------------------------------------------------ flow
+    private fun go(s: Stage) { stage = s; refresh() }
+
+    private fun placed() {
+        if (!placeOk()) return
+        startPoints = game.seats[0].stack
+        newHand()
+    }
+
+    private fun newHand() {
+        resultCard?.let { root.removeView(it) }; resultCard = null
+        // a phone player out of points leaves; someone new sits down with 1,000
+        for (i in 1 until game.seats.size) {
+            val p = game.seats[i]
+            if (p.stack < Holdem.BIG) {
+                val nn = names[nextName++ % names.size]
+                diary(listOf("${p.name} is out of points and leaves; $nn sits down"))
+                swapIn(i, nn)
+            }
+        }
+        if (game.seats[0].stack < Holdem.BIG) {
+            game.seats[0].stack = 1000; Prefs.setPoints(this, 1000)
+            android.widget.Toast.makeText(this, say("Fresh 1,000 points", "1,000 puntos nuevos"), android.widget.Toast.LENGTH_SHORT).show()
+        }
+        startPoints = game.seats[0].stack
+        if (!game.startHand()) return
+        Sfx.card(Sfx.SHUFFLE)
+        go(Stage.PLAY); hv.invalidate()
+    }
+
+    /** Puts a new phone player in seat i, same style, 1,000 points. */
+    private fun swapIn(i: Int, name: String) {
+        val old = game.seats[i]
+        val p = game.sit(name, false, old.style, Holdem.START)
+        game.seats.removeAt(game.seats.size - 1)
+        game.seats[i] = p
+    }
+
+    private fun move(m: Holdem.Move, raiseTo: Int) {
+        if (stage != Stage.PLAY || hv.busy() || game.toAct() != 0) return
+        if (!game.act(m, raiseTo)) return
+        played(m)
+        refresh(); hv.invalidate()
+        afterMove()
+    }
+    private fun raise(to: Int) { if (to >= game.maxRaiseTo(0)) move(Holdem.Move.ALLIN, 0) else move(Holdem.Move.RAISE, to) }
+
+    private fun played(m: Holdem.Move) = when (m) {
+        Holdem.Move.FOLD -> Sfx.card(Sfx.FOLD)
+        Holdem.Move.CHECK -> Sfx.card(Sfx.CHECK)
+        else -> Sfx.card(Sfx.CHIP)
+    }
+
+    /** After any move: the hand ended, or a phone player thinks and plays, or it is the guest's turn. */
+    private fun afterMove() {
+        if (game.street() == Holdem.Street.DONE) { if (!hv.busy()) ui.postDelayed({ showResult() }, 500); return }
+        if (game.toAct() != 0 && !botPending && !hv.busy()) {
+            botPending = true
+            ui.postDelayed({ botMove() }, 650L + (game.rng().nextInt(450)).toLong())
+        }
+    }
+
+    private fun botMove() {
+        botPending = false
+        if (stage != Stage.PLAY || isFinishing || game.street() == Holdem.Street.DONE || game.toAct() == 0) { refresh(); return }
+        if (hv.busy()) { afterMove(); return }
+        val ch = HoldemBot.pick(game)
+        if (!game.act(ch.move, ch.raiseTo)) game.act(if (game.allowed().contains(Holdem.Move.CHECK)) Holdem.Move.CHECK else Holdem.Move.FOLD, 0)
+        played(ch.move)
+        refresh(); hv.invalidate()
+        afterMove()
+    }
+
+    /** All the cards of the last move are on the table now. */
+    private fun onCardsShown() {
+        if (stage != Stage.PLAY) return
+        refresh()
+        afterMove()
+    }
+
+    override fun refresh() {
+        placePanel.visibility = if (stage == Stage.PLACE) View.VISIBLE else View.GONE
+        playPanel.visibility = when (stage) { Stage.PLAY -> View.VISIBLE; Stage.RESULT -> View.INVISIBLE; else -> View.GONE }
+        when (stage) {
+            Stage.PLACE -> hint.text = placeHint()
+            Stage.PLAY -> {
+                val mine = game.toAct() == 0 && !hv.busy()
+                val ok = if (mine) game.allowed() else emptyList()
+                hint.text = when {
+                    game.street() == Holdem.Street.DONE -> ""
+                    mine -> streetName()
+                    game.toAct() > 0 -> say("${game.seats[game.toAct()].name} is thinking…", "${game.seats[game.toAct()].name} está pensando…")
+                    else -> streetName()
+                }
+                val call = game.toCall(0)
+                callBtn.text = when {
+                    Holdem.Move.CHECK in ok || (!mine && call <= 0) -> Look.twoLine(say("Check", "Paso"), say("Paso", "Check"))
+                    Holdem.Move.CALL in ok || !mine -> Look.twoLine(say("Call $call", "Igualo $call"), say("Igualo", "Call"))
+                    else -> Look.twoLine(say("All in", "Todo"), say("Call · all in", "Igualo con todo"))
+                }
+                val canRaise = Holdem.Move.RAISE in ok
+                minBtn.text = Look.twoLine(say("Raise to ${game.minRaiseTo()}", "Subo a ${game.minRaiseTo()}"), say("smallest", "lo mínimo"))
+                val pr = potRaise()
+                potBtn.text = Look.twoLine(say("Raise to $pr", "Subo a $pr"), say("the pot", "el bote"))
+                fun set(v: TextView, on: Boolean) { v.isEnabled = on; v.alpha = if (on) 1f else 0.35f }
+                set(minBtn, canRaise); set(potBtn, canRaise && pr < game.maxRaiseTo(0)); set(allBtn, Holdem.Move.ALLIN in ok)
+                set(foldBtn, Holdem.Move.FOLD in ok); set(callBtn, mine && (Holdem.Move.CHECK in ok || Holdem.Move.CALL in ok || Holdem.Move.ALLIN in ok))
+            }
+            Stage.RESULT -> hint.text = ""
+        }
+        hint.visibility = if (hint.text.isNullOrEmpty()) View.GONE else View.VISIBLE
+    }
+
+    private fun streetName() = when (game.street()) {
+        Holdem.Street.PREFLOP -> say("Your two cards", "Tus dos cartas")
+        Holdem.Street.FLOP -> say("The flop: three shared cards", "El flop: tres cartas para todos")
+        Holdem.Street.TURN -> say("The turn: a fourth card", "El turn: una cuarta carta")
+        Holdem.Street.RIVER -> say("The river: the last card", "El river: la última carta")
+        else -> ""
+    }
+
+    private fun showResult() {
+        if (stage != Stage.PLAY) return
+        if (hv.busy()) { ui.postDelayed({ showResult() }, 300); return }
+        stage = Stage.RESULT; refresh()
+        val me = game.seats[0]
+        val net = me.stack - startPoints
+        Prefs.setPoints(this, me.stack)
+        diary(game.record().subList(recordAt, game.record().size)); recordAt = game.record().size
+        val es = Prefs.spanish(this)
+        val winners = game.seats.filter { it.won > 0 }
+        val title = when {
+            winners.size > 1 && me.won > 0 -> say("Split pot", "Bote dividido")
+            me.won > 0 -> say("You win", "Ganaste")
+            me.folded -> say("You folded", "Te retiraste")
+            winners.isNotEmpty() -> say("${winners[0].name} wins", "Gana ${winners[0].name}")
+            else -> ""
+        }
+        val detail = when {
+            !game.wentToShowdown() -> if (me.won > 0) say("Everyone else folded", "Todos los demás se retiraron") else say("Nobody had to show", "Nadie tuvo que enseñar")
+            winners.isNotEmpty() -> Poker.name(winners.maxOf { it.score }, es)
+            else -> ""
+        }
+        val dim = FrameLayout(this).apply { setBackgroundColor(0x40000000); isClickable = true }
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+            background = Look.glass(this@HoldemActivity, 24f, Look.PANEL, 0x8CD9B46A.toInt())
+            setPadding(dp(22f), dp(18f), dp(22f), dp(16f))
+        }
+        card.addView(Look.text(this, "HOLD'EM", 11f, true, Look.MUTED).apply { letterSpacing = 0.18f })
+        card.addView(Look.text(this, title, 30f, false, if (me.won > 0) Look.GOLD else Color.WHITE).apply { typeface = Look.SERIF; setPadding(0, dp(4f), 0, dp(2f)); gravity = Gravity.CENTER })
+        if (detail.isNotEmpty()) card.addView(Look.text(this, detail, 15f, false, Look.MUTED).apply { gravity = Gravity.CENTER })
+        val sign = if (net > 0) "+" else if (net < 0) "−" else "±"
+        card.addView(Look.text(this, "$sign${kotlin.math.abs(net)} ★   ·   ${fmt(me.stack)}", 17f, true, Look.GOLD).apply {
+            background = Look.glass(this@HoldemActivity, 16f, 0x660B0E17); setPadding(dp(14f), dp(8f), dp(14f), dp(8f))
+        }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(12f); bottomMargin = dp(16f) })
+        val broke = me.stack < Holdem.BIG
+        val next = if (broke) Look.button(this, say("Fresh 1,000 points", "1,000 puntos nuevos"), Look.Kind.GOLD) {
+            me.stack = 1000; Prefs.setPoints(this, 1000); newHand()
+        } else Look.button(this, say("Next hand", "Otra mano"), Look.Kind.GOLD) { newHand() }
+        card.addView(Look.row(this, 10f, Look.button(this, say("Leave", "Salir"), Look.Kind.TEAL) { finish() }, next)
+            .apply { (getChildAt(1).layoutParams as LinearLayout.LayoutParams).weight = 2f }, LinearLayout.LayoutParams(-1, -2))
+        // the card sits low, under the felt's middle, so the shown cards stay visible above it
+        dim.addView(card, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(dp(16f), 0, dp(16f), dp(18f)) })
+        root.addView(dim, FrameLayout.LayoutParams(-1, -1))
+        resultCard = dim
+        card.alpha = 0f; card.translationY = dp(16f).toFloat()
+        card.animate().alpha(1f).translationY(0f).setDuration(if (android.animation.ValueAnimator.areAnimatorsEnabled()) 220 else 0)
+            .setInterpolator(PathInterpolator(0.23f, 1f, 0.32f, 1f)).start()
+        if (me.won > 0) { Sfx.win(net > 200); root.performHapticFeedback(if (android.os.Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.LONG_PRESS) }
+        resultAt = SystemClock.uptimeMillis()
+    }
+
+    private fun fmt(n: Int) = String.format(java.util.Locale.US, "%,d", n)
+
+    override fun onPause() {
+        super.onPause()
+        // leaving in the middle of a hand gives back what you put in (fun points, nobody should lose them to a closed app)
+        val me = game.seats[0]
+        val held = if (game.street() != Holdem.Street.DONE && me.inHand()) me.total else 0
+        Prefs.setPoints(this, me.stack + held)
+        diary(game.record().subList(recordAt, game.record().size)); recordAt = game.record().size
+    }
+
+    // ------------------------------------------------------------------ test door: plays for you (careful style)
+    private var autoLeft = 0
+    private var resultAt = 0L
+    private val autoTick = object : Runnable {
+        override fun run() {
+            if (autoLeft <= 0 || isFinishing) return
+            when (stage) {
+                Stage.PLACE -> if (hv.arMode && !hv.arPinned) { tapAsked = false; ar?.tapAt(hv.width / 2f, hv.height * 0.62f) } else placed()
+                Stage.PLAY -> if (!hv.busy() && game.toAct() == 0 && game.street() != Holdem.Street.DONE) {
+                    val ch = HoldemBot.pick(game)
+                    if (ch.move == Holdem.Move.RAISE) raise(ch.raiseTo) else move(ch.move, 0)
+                }
+                Stage.RESULT -> if (SystemClock.uptimeMillis() - resultAt > 1800) {
+                    autoLeft--
+                    if (autoLeft > 0) { if (game.seats[0].stack < Holdem.BIG) { game.seats[0].stack = 1000 }; newHand() }
+                }
+            }
+            ui.postDelayed(this, 700)
+        }
+    }
+}
