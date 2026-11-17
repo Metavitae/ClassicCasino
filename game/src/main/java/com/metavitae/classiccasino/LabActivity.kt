@@ -1,0 +1,68 @@
+package com.metavitae.classiccasino
+
+import android.os.Bundle
+import android.view.Gravity
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import androidx.activity.ComponentActivity
+import com.metavitae.classiccasino.engine.Rules
+import com.metavitae.classiccasino.engine.Strategy
+import com.metavitae.classiccasino.engine.Table
+import com.metavitae.classiccasino.engine.Tests
+
+/** The Lab, in Classic Casino's own look: the Blackjack rule checks run on this phone, and a long run by the book. */
+class LabActivity : ComponentActivity() {
+    private lateinit var out: TextView
+
+    override fun onCreate(b: Bundle?) {
+        super.onCreate(b)
+        fun dp(v: Float) = Look.dpi(this, v)
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16f), dp(18f), dp(16f), dp(24f)) }
+        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        top.addView(Look.button(this, "←", Look.Kind.GLASS, 18f) { finish() }.apply { setPadding(0, 0, 0, 0) }, LinearLayout.LayoutParams(dp(48f), dp(48f)))
+        top.addView(Look.text(this, "Lab", 26f, false, Look.GOLD).apply { typeface = Look.SERIF; setPadding(dp(14f), 0, 0, 0) })
+        col.addView(top)
+        col.addView(Look.row(this, 10f,
+            Look.button(this, say("Rule checks", "Revisar reglas"), Look.Kind.GOLD) { checks() },
+            Look.button(this, say("20,000 hands", "20,000 manos"), Look.Kind.TEAL) { longRun() }
+        ), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16f); bottomMargin = dp(12f) })
+        out = Look.text(this, say("Diary: ", "Diario: ") + Diary.file(this).absolutePath, 13f, false, Look.MUTED).apply {
+            background = Look.glass(this@LabActivity, 16f); setPadding(dp(14f), dp(14f), dp(14f), dp(14f)); setTextIsSelectable(true)
+        }
+        col.addView(out)
+        setContentView(ScrollView(this).apply { background = Look.ambient(); addView(col) })
+    }
+
+    private fun checks() {
+        out.text = say("Running…", "Revisando…")
+        Thread {
+            val res = Tests().run()
+            val ok = res.count { it.ok }
+            val text = say("$ok of ${res.size} checks pass", "Pasan $ok de ${res.size} revisiones") + "\n\n" +
+                res.joinToString("\n") { (if (it.ok) "✓ " else "✗ ") + it.name + if (it.ok) "" else " — " + it.detail }
+            runOnUiThread { out.text = text }
+        }.start()
+    }
+
+    private fun longRun() {
+        out.text = say("Playing…", "Jugando…")
+        Thread {
+            val r = Rules()
+            val t = Table(r, 7L, "lab")
+            var staked = 0L; var net = 0L
+            repeat(20_000) {
+                if (t.seats[0].points < 100) t.seats[0].points += 10_000
+                val before = t.seats[0].points
+                t.bet(0, 10); t.deal()
+                while (t.phase() == Table.Phase.PLAYING) t.act(Strategy.pick(t))
+                staked += t.seats[0].hands.sumOf { it.bet }
+                net += t.seats[0].points - before
+                t.nextRound()
+            }
+            val edge = -100.0 * net / staked
+            val text = say("20,000 hands by the book\nHouse edge: %.2f%%  (expected about 0.4%%; a short run swings)", "20,000 manos según el libro\nVentaja de la casa: %.2f%%  (se espera cerca de 0.4%%; una tanda corta varía)").format(edge)
+            runOnUiThread { out.text = text }
+        }.start()
+    }
+}

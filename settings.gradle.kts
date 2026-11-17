@@ -5,4 +5,5 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "ClassicCasino"
-include(":app")
+include(":game")
+// Dress Lab (app/) is parked by the founder, Nov 16: kept in the repo, not built. Add ":app" back to build it.
