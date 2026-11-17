@@ -5,3 +5,4 @@ local.properties
 engine/build/
 app/src/main/assets/*.task
 app/src/main/assets/*.tflite
+.diary-*/

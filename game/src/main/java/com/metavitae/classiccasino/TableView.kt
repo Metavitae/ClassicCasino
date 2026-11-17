@@ -120,17 +120,17 @@ class TableView(c: Context) : View(c) {
         if (t.round() != roundSeen) { shown.clear(); roundSeen = t.round(); nextAt = now }
         val all = steps(t)
         val pending = all.filter { it.key !in shown }
+        if (pending.isNotEmpty()) wasBusy = true
         if (pending.isNotEmpty() && now >= nextAt) {
             shown[pending[0].key] = now; lastShown = now; nextAt = now + gapMs
             performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
         }
         val stillPending = all.any { it.key !in shown }
-        if (stillPending) wasBusy = true
 
         drawShoe(cv, g)
         val s = t.seats[seat]
         if (t.phase() == Table.Phase.BETTING) {
-            if (s.bet > 0) drawChips(cv, g.cx, playerY(g) + g.ch * 0.95f, g.cw * 0.42f, s.bet)
+            if (s.bet > 0) drawChips(cv, g.cx, playerY(g) + g.ch * 0.15f, g.cw * 0.42f, s.bet)
         } else {
             drawHouse(cv, g, t, now)
             drawPlayer(cv, g, t, now)
@@ -158,9 +158,15 @@ class TableView(c: Context) : View(c) {
         // the words printed on a real table, in an arc
         val arcR = RectF(g.cx - g.fw * 0.36f, g.cy - g.fh * 0.30f, g.cx + g.fw * 0.36f, g.cy + g.fh * 0.045f)
         val arc = Path().apply { addArc(arcR, 160f, -140f) }
-        tp.textSize = dp(10.5f); tp.color = Look.GOLD; tp.alpha = (a * 0.75f).toInt(); tp.typeface = Typeface.DEFAULT_BOLD; tp.letterSpacing = 0.14f
-        cv.drawTextOnPath(context.say("BLACKJACK PAYS 3 TO 2 · HOUSE STANDS ON 17", "BLACKJACK PAGA 3 A 2 · LA CASA SE PLANTA EN 17"), arc, 0f, 0f, tp)
-        tp.letterSpacing = 0f
+        val words = context.say("BLACKJACK PAYS 3 TO 2 · HOUSE STANDS ON 17", "BLACKJACK PAGA 3 A 2 · LA CASA SE PLANTA EN 17")
+        val len = android.graphics.PathMeasure(arc, false).length
+        tp.textAlign = Paint.Align.LEFT; tp.typeface = Typeface.DEFAULT_BOLD; tp.letterSpacing = 0.12f
+        tp.textSize = dp(10.5f)
+        val fit = tp.measureText(words)
+        if (fit > len * 0.92f) tp.textSize = tp.textSize * len * 0.92f / fit
+        tp.color = Look.GOLD; tp.alpha = (a * 0.75f).toInt()
+        cv.drawTextOnPath(words, arc, (len - tp.measureText(words)) / 2f, 0f, tp)
+        tp.letterSpacing = 0f; tp.textAlign = Paint.Align.CENTER
     }
 
     private fun drawShoe(cv: Canvas, g: Geo) {
@@ -226,7 +232,9 @@ class TableView(c: Context) : View(c) {
                 if (hands == 1) pill(cv, left + step * (n - 1) + cw / 2 + dp(8f), playerY(g), totalText(visible), true)
                 else pillCentered(cv, hcx, playerY(g) - ch / 2 - dp(14f), totalText(visible), hi == current)
             }
-            drawChips(cv, hcx, playerY(g) + ch / 2 + dp(26f), g.cw * 0.34f * k.coerceAtLeast(0.85f), h.bet)
+            val chipR = g.cw * 0.34f * k.coerceAtLeast(0.85f)
+            if (hands == 1) drawChips(cv, left - cw / 2 - chipR * 1.5f, playerY(g) + ch * 0.22f, chipR, h.bet)
+            else drawChips(cv, hcx, playerY(g) + ch / 2 + chipR * 0.7f, chipR * 0.8f, h.bet)
         }
     }
 
