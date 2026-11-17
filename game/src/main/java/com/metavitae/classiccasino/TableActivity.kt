@@ -57,7 +57,11 @@ class TableActivity : ComponentActivity() {
     private var recordAt = 0
     private val ui = Handler(Looper.getMainLooper())
 
-    private val askCam = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) startCamera() else noCamera() }
+    private var ar: ArTable? = null
+    private var tapAsked = false
+    private val askCam = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (!ok) noCamera() else if (ar == null) startCamera() // with Google AR, onResume starts it
+    }
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -78,7 +82,7 @@ class TableActivity : ComponentActivity() {
         buildTop(); buildPanels()
         setContentView(root)
 
-        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startCamera() else askCam.launch(Manifest.permission.CAMERA)
+        decideAr(0, intent.getBooleanExtra("lite", false))
         go(Stage.PLACE)
         intent.getIntExtra("auto", 0).let { if (it > 0) { autoLeft = it; ui.postDelayed(autoTick, 1500) } }
     }
@@ -106,7 +110,7 @@ class TableActivity : ComponentActivity() {
         // place
         placePanel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         placePanel.addView(Look.row(this, 10f,
-            Look.button(this, say("Move", "Mover"), Look.Kind.TEAL) { tv.anchorY = -1f; tv.invalidate() },
+            Look.button(this, say("Move", "Mover"), Look.Kind.TEAL) { val a = ar; if (a != null) a.clear() else { tv.anchorY = -1f; tv.invalidate() } },
             Look.button(this, say("Place table", "Poner la mesa"), Look.Kind.GOLD) { placed() }
         ).apply { (getChildAt(1).layoutParams as LinearLayout.LayoutParams).weight = 2f })
         bottom.addView(placePanel)
@@ -167,7 +171,10 @@ class TableActivity : ComponentActivity() {
     // ------------------------------------------------------------------ flow
     private fun go(s: Stage) { stage = s; refresh() }
 
-    private fun placed() { tv.placing = false; go(Stage.BET) }
+    private fun placed() {
+        if (tv.arMode && !tv.arPinned) { Toast.makeText(this, say("Tap the table top first", "Primero toca la mesa"), Toast.LENGTH_SHORT).show(); return }
+        tv.placing = false; go(Stage.BET)
+    }
 
     private fun deal() {
         if (table.seats[0].bet == 0) { Toast.makeText(this, say("Pick a bet first", "Primero elige tu apuesta"), Toast.LENGTH_SHORT).show(); return }
@@ -192,7 +199,11 @@ class TableActivity : ComponentActivity() {
         playPanel.visibility = when (stage) { Stage.PLAY -> View.VISIBLE; Stage.RESULT -> View.INVISIBLE; else -> View.GONE }
         val s = table.seats[0]
         when (stage) {
-            Stage.PLACE -> hint.text = say("Aim at a table top, then tap it", "Apunta a una mesa y tócala")
+            Stage.PLACE -> hint.text = when {
+                !tv.arMode -> say("Aim at a table top, then tap it", "Apunta a una mesa y tócala")
+                tv.arPinned -> say("There it is. Tap again to move it", "Ahí está. Toca otra vez para moverla")
+                else -> say("Move the phone slowly over the table, then tap it", "Mueve el teléfono despacio sobre la mesa y tócala")
+            }
             Stage.BET -> {
                 hint.text = say("Pick your bet", "Elige tu apuesta")
                 betLine.text = say("Your bet: ${s.bet}", "Tu apuesta: ${s.bet}")
@@ -283,12 +294,59 @@ class TableActivity : ComponentActivity() {
 
     override fun onPause() {
         super.onPause()
+        ar?.pause()
         // leaving in the middle of a hand gives the bet back (fun points, nobody should lose them to a closed app)
         val s = table.seats[0]
         val held = if (table.phase() == Table.Phase.PLAYING) s.hands.sumOf { it.bet } else 0
         Prefs.setPoints(this, s.points + held)
         Diary.write(this, table.record().subList(recordAt, table.record().size)); recordAt = table.record().size
     }
+
+    // ------------------------------------------------------------------ Google AR (8T) or tap-to-place (POCO)
+    private fun hasCam() = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
+    private fun decideAr(tries: Int, forceLite: Boolean) {
+        val st = ArTable.status(this)
+        if (st.isTransient && tries < 15) { ui.postDelayed({ decideAr(tries + 1, forceLite) }, 200); return }
+        if (!forceLite && st == com.google.ar.core.ArCoreApk.Availability.SUPPORTED_INSTALLED) startAr()
+        else { Diary.write(this, listOf("camera: tap-to-place (Google AR: $st)")); if (hasCam()) startCamera() else askCam.launch(Manifest.permission.CAMERA) }
+    }
+
+    private fun startAr() {
+        val a = ArTable(this,
+            onCorners = { q -> tv.arQuad = q; tv.postInvalidate() },
+            onPinned = { ok -> runOnUiThread {
+                tv.arPinned = ok
+                if (!ok && tapAsked && stage == Stage.PLACE) Toast.makeText(this, say("Can't see the table yet. Move the phone slowly over it, then tap.", "Aún no veo la mesa. Mueve el teléfono despacio sobre ella y toca."), Toast.LENGTH_SHORT).show()
+                tapAsked = false
+                refresh()
+            } })
+        ar = a
+        preview.visibility = View.GONE
+        root.addView(a.view, 0, FrameLayout.LayoutParams(-1, -1))
+        tv.arMode = true
+        tv.onArTap = { x, y -> tapAsked = true; a.tapAt(x, y) }
+        Diary.write(this, listOf("camera: Google AR"))
+        // onResume starts it; only start here if the screen is already showing (the AR check took a moment)
+        if (!hasCam()) askCam.launch(Manifest.permission.CAMERA)
+        else if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) && !a.resume()) arFailed()
+    }
+
+    private fun arFailed() {
+        val a = ar ?: return
+        Diary.write(this, listOf("Google AR could not start: ${a.failed} · tap-to-place instead"))
+        root.removeView(a.view); a.close(); ar = null
+        tv.arMode = false; tv.arQuad = null; preview.visibility = View.VISIBLE
+        if (hasCam()) startCamera()
+        refresh()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        ar?.let { if (hasCam() && !it.resume()) arFailed() }
+    }
+
+    override fun onDestroy() { super.onDestroy(); ar?.close() }
 
     // ------------------------------------------------------------------ camera (picture only, nothing is saved)
     private fun startCamera() {
@@ -313,7 +371,7 @@ class TableActivity : ComponentActivity() {
         override fun run() {
             if (autoLeft <= 0 || isFinishing) return
             when (stage) {
-                Stage.PLACE -> placed()
+                Stage.PLACE -> if (tv.arMode && !tv.arPinned) { tapAsked = false; ar?.tapAt(tv.width / 2f, tv.height * 0.62f) } else placed()
                 Stage.BET -> { if (table.seats[0].points < rules.minBet) refill.performClick(); if (table.seats[0].bet == 0) table.bet(0, 50); deal() }
                 Stage.PLAY -> if (!tv.busy() && table.phase() == Table.Phase.PLAYING) act(Strategy.pick(table))
                 Stage.RESULT -> if (SystemClock.uptimeMillis() - resultAt > 1800) { autoLeft--; if (autoLeft > 0) nextHand() }

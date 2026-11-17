@@ -8,6 +8,8 @@
         android:icon="@mipmap/ic_launcher"
         android:label="Classic Casino"
         android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
+        <!-- Google AR is optional: the 8T pins the table to the real table top; phones without it (POCO) tap to place -->
+        <meta-data android:name="com.google.ar.core" android:value="optional" />
         <activity android:name=".HomeActivity" android:exported="true" android:screenOrientation="portrait">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

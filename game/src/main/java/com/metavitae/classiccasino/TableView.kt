@@ -38,6 +38,13 @@ class TableView(c: Context) : View(c) {
     var onIdle: (() -> Unit)? = null
     var onPlaced: (() -> Unit)? = null
 
+    /** Google AR (8T): the felt is pinned to the real table; these are its four corners on screen, or null when lost. */
+    var arMode = false
+    @Volatile var arQuad: FloatArray? = null
+    var arPinned = false
+    var onArTap: ((Float, Float) -> Unit)? = null
+    private val warp = android.graphics.Matrix()
+
     // Motion (animate skill): the card glides from the shoe on a strong ease-out; cards come one by one so each is seen.
     private val motion = ValueAnimator.areAnimatorsEnabled()
     private val dealMs = if (motion) 260L else 0L
@@ -101,6 +108,7 @@ class TableView(c: Context) : View(c) {
     // ------------------------------------------------------------------ touch: place the table
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (!placing) return false
+        if (arMode) { if (e.action == MotionEvent.ACTION_UP) { performClick(); onArTap?.invoke(e.x, e.y) }; return true }
         if (e.action == MotionEvent.ACTION_DOWN || e.action == MotionEvent.ACTION_MOVE || e.action == MotionEvent.ACTION_UP) {
             anchorY = e.y; invalidate()
             if (e.action == MotionEvent.ACTION_UP) { performClick(); onPlaced?.invoke() }
@@ -114,8 +122,30 @@ class TableView(c: Context) : View(c) {
         val t = table
         val g = geo()
         val now = SystemClock.uptimeMillis()
+        if (arMode) {
+            // the same table, warped onto the real table top in true perspective
+            val q = arQuad
+            if (q == null || !arPinned) {
+                tp.textSize = dp(16f); tp.typeface = Typeface.DEFAULT_BOLD; tp.color = Color.WHITE; tp.alpha = 230; tp.textAlign = Paint.Align.CENTER
+                if (arPinned && !placing) cv.drawText(context.say("Point back at the table", "Apunta otra vez a la mesa"), width / 2f, height * 0.5f, tp)
+                if (placing || t == null) return
+            } else {
+                val src = floatArrayOf(g.cx - g.fw / 2, g.cy - g.fh / 2, g.cx + g.fw / 2, g.cy - g.fh / 2, g.cx + g.fw / 2, g.cy + g.fh / 2, g.cx - g.fw / 2, g.cy + g.fh / 2)
+                warp.setPolyToPoly(src, 0, q, 0, 4)
+                cv.save(); cv.concat(warp)
+                drawFelt(cv, g, if (placing) 0.75f else 1f)
+                if (placing || t == null) { cv.restore(); return }
+                drawTable(cv, g, t, now)
+                cv.restore()
+                return
+            }
+        }
         drawFelt(cv, g, if (placing) 0.55f else 1f)
         if (placing || t == null) { if (placing) postInvalidateOnAnimation(); return }
+        drawTable(cv, g, t, now)
+    }
+
+    private fun drawTable(cv: Canvas, g: Geo, t: Table, now: Long) {
 
         if (t.round() != roundSeen) { shown.clear(); roundSeen = t.round(); nextAt = now }
         val all = steps(t)

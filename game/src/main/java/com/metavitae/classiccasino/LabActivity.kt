@@ -27,7 +27,7 @@ class LabActivity : ComponentActivity() {
             Look.button(this, say("Rule checks", "Revisar reglas"), Look.Kind.GOLD) { checks() },
             Look.button(this, say("20,000 hands", "20,000 manos"), Look.Kind.TEAL) { longRun() }
         ), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16f); bottomMargin = dp(12f) })
-        out = Look.text(this, say("Diary: ", "Diario: ") + Diary.file(this).absolutePath, 13f, false, Look.MUTED).apply {
+        out = Look.text(this, "Google AR: " + ArTable.status(this) + "\n" + say("Diary: ", "Diario: ") + Diary.file(this).absolutePath, 13f, false, Look.MUTED).apply {
             background = Look.glass(this@LabActivity, 16f); setPadding(dp(14f), dp(14f), dp(14f), dp(14f)); setTextIsSelectable(true)
         }
         col.addView(out)
