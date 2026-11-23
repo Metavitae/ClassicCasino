@@ -35,6 +35,9 @@ abstract class FeltActivity : ComponentActivity() {
     protected abstract fun refresh()
     protected abstract fun placingNow(): Boolean
     protected abstract fun help()
+    /** A game drawn in real 3D on the table (Roulette's wheel); null = the 2D felt as before. */
+    protected open val scene: com.metavitae.classiccasino.gl.Scene3D? get() = null
+    private var lite: com.metavitae.classiccasino.gl.LiteGL? = null
 
     private val askCam = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (!ok) noCamera() else if (ar == null) startCamera() // with Google AR, onResume starts it
@@ -51,6 +54,7 @@ abstract class FeltActivity : ComponentActivity() {
         preview = PreviewView(this).apply { scaleType = PreviewView.ScaleType.FILL_CENTER; implementationMode = PreviewView.ImplementationMode.PERFORMANCE }
         root.addView(preview, FrameLayout.LayoutParams(-1, -1))
         root.addView(felt, FrameLayout.LayoutParams(-1, -1))
+        felt.gl3d = scene != null
         val m = dp(14f)
         val back = Look.button(this, "←", Look.Kind.GLASS, 18f) { finish() }.apply { minHeight = dp(48f); minWidth = dp(48f); setPadding(0, 0, 0, 0) }
         root.addView(back, FrameLayout.LayoutParams(dp(48f), dp(48f), Gravity.TOP or Gravity.START).apply { setMargins(m, m, m, m) })
@@ -83,11 +87,11 @@ abstract class FeltActivity : ComponentActivity() {
         val st = ArTable.status(this)
         if (st.isTransient && tries < 15) { ui.postDelayed({ decideAr(tries + 1, forceLite) }, 200); return }
         if (!forceLite && st == com.google.ar.core.ArCoreApk.Availability.SUPPORTED_INSTALLED) startAr()
-        else { diary(listOf("camera: tap-to-place (Google AR: $st)")); if (hasCam()) startCamera() else askCam.launch(Manifest.permission.CAMERA) }
+        else { diary(listOf("camera: tap-to-place (Google AR: $st)")); addLite(); if (hasCam()) startCamera() else askCam.launch(Manifest.permission.CAMERA) }
     }
 
     private fun startAr() {
-        val a = ArTable(this,
+        val a = ArTable(this, scene = scene,
             onCorners = { q -> felt.arQuad = q; felt.postInvalidate() },
             onPinned = { ok, missed -> runOnUiThread {
                 felt.arPinned = ok
@@ -115,15 +119,26 @@ abstract class FeltActivity : ComponentActivity() {
         diary(listOf("Google AR could not start: ${a.failed} · tap-to-place instead"))
         root.removeView(a.view); a.close(); ar = null
         felt.arMode = false; felt.arQuad = null; preview.visibility = View.VISIBLE
+        addLite()
         if (hasCam()) startCamera()
         refresh()
+    }
+
+    /** No Google AR: the 3D table goes in a see-through picture between the camera and the felt's words. */
+    private fun addLite() {
+        val sc = scene ?: return
+        if (lite != null) return
+        val v = com.metavitae.classiccasino.gl.LiteGL(this, sc); lite = v
+        root.addView(v, root.indexOfChild(felt), FrameLayout.LayoutParams(-1, -1))
+        diary(listOf("3D: drawn over the camera at a fixed tilt"))
     }
 
     override fun onResume() {
         super.onResume()
         ar?.let { if (hasCam() && !it.resume()) arFailed() }
+        lite?.onResume()
     }
-    override fun onPause() { super.onPause(); ar?.pause() }
+    override fun onPause() { super.onPause(); ar?.pause(); lite?.onPause() }
     override fun onDestroy() { super.onDestroy(); ar?.close() }
 
     // ------------------------------------------------------------------ camera (picture only, nothing is saved)

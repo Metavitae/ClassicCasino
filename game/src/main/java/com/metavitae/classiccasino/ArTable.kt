@@ -33,7 +33,9 @@ class ArTable(
     /** pinned = a felt is on the table; missed = a tap just now found no table top. */
     private val onPinned: (pinned: Boolean, missed: Boolean) -> Unit,
     /** lostLong = the table has been out of sight a while (the guest may tap to put it back); note = a diary line. */
-    private val onLost: (lostLong: Boolean, note: String?) -> Unit = { _, _ -> }
+    private val onLost: (lostLong: Boolean, note: String?) -> Unit = { _, _ -> },
+    /** a game drawn in 3D on the table, in this same picture (so it never trails behind the camera); null = 2D felt */
+    private val scene: com.metavitae.classiccasino.gl.Scene3D? = null
 ) : GLSurfaceView.Renderer {
     companion object {
         /** True only when Google AR is on this phone and ready (it may answer "still checking" at first). */
@@ -63,6 +65,7 @@ class ArTable(
     private val quad: FloatBuffer = buf(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f))
     private val uv: FloatBuffer = buf(FloatArray(8))
     private val viewM = FloatArray(16); private val proj = FloatArray(16); private val vp = FloatArray(16)
+    private val tableM = FloatArray(16); private val eye = FloatArray(3)
 
     fun tapAt(x: Float, y: Float) { tap = floatArrayOf(x, y) }
     fun clear() { clearAsked = true }
@@ -97,6 +100,7 @@ class ArTable(
         GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
         prog = program("attribute vec2 p; attribute vec2 t; varying vec2 v; void main(){ v=t; gl_Position=vec4(p,0.0,1.0); }",
             "#extension GL_OES_EGL_image_external : require\nprecision mediump float; varying vec2 v; uniform samplerExternalOES s; void main(){ gl_FragColor=vec4(texture2D(s,v).rgb,1.0); }")
+        scene?.glInit()
     }
 
     override fun onSurfaceChanged(g: GL10?, width: Int, height: Int) {
@@ -138,7 +142,10 @@ class ArTable(
                     lastFind = now
                     if (pin(planeHit(frame, c[0], c[1]), cam)) lostWhy += " · found again by itself"
                 }
-                onCorners(null); return
+                onCorners(null)
+                // the table was set before: the game goes on, drawn at a fixed tilt over the camera picture
+                if (scene != null && lastCenter != null) scene.drawLite(w, h)
+                return
             }
             if (lostSince != 0L) {
                 val ms = now - lostSince
@@ -166,6 +173,14 @@ class ArTable(
             }
             lastCenter = floatArrayOf((out[0] + out[2] + out[4] + out[6]) / 4f, (out[1] + out[3] + out[5] + out[7]) / 4f)
             onCorners(out)
+            if (scene != null) {
+                // the felt's own frame: x = right, y = up, z = toward you (-fwd), at the anchor
+                java.util.Arrays.fill(tableM, 0f)
+                tableM[0] = right[0]; tableM[2] = right[2]; tableM[5] = 1f; tableM[8] = -fwd[0]; tableM[10] = -fwd[2]
+                tableM[12] = cx; tableM[13] = cy; tableM[14] = cz; tableM[15] = 1f
+                val cp = cam.pose; eye[0] = cp.tx(); eye[1] = cp.ty(); eye[2] = cp.tz()
+                scene.drawAr(vp, tableM, eye)
+            }
         } catch (e: Exception) { onCorners(null) }
     }
 

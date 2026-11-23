@@ -18,6 +18,7 @@ import com.metavitae.classiccasino.engine.Roulette
  * Place the table, put chips on the board, Spin. The wheel turns on the real table; the board steps aside while the
  * ball runs. Fun points only; the points won or lost show only on the card at the end of each spin (founder, Nov 16).
  * Test door for CC: am start -n com.metavitae.classiccasino/.RouletteActivity --ei auto 5   (bets and spins 5 times)
+ *   --ez flat true = the old flat wheel; --ez lite true = no Google AR (the 3D wheel at a fixed tilt)
  */
 class RouletteActivity : FeltActivity() {
     private enum class Stage { PLACE, BET, SPIN, RESULT }
@@ -39,6 +40,9 @@ class RouletteActivity : FeltActivity() {
     private var number = -1
 
     override val felt: FeltView get() = rv
+    /** The wheel in real 3D (founder, Nov 23). `--ez flat true` shows the old flat wheel, to compare. */
+    private val wheel3d by lazy { if (intent.getBooleanExtra("flat", false)) null else com.metavitae.classiccasino.gl.Wheel3D() }
+    override val scene: com.metavitae.classiccasino.gl.Scene3D? get() = wheel3d
     override val diaryName = "roulette.txt"
     override fun placingNow() = stage == Stage.PLACE
     override fun help() = Tutorial.show(this, root, Tutorial.ROULETTE) {}
@@ -49,7 +53,7 @@ class RouletteActivity : FeltActivity() {
         game.sit(say("You", "Tú"), true, Prefs.points(this))
         chip = getSharedPreferences("casino", MODE_PRIVATE).getInt("rchip", 10)
 
-        rv = RouletteView(this).apply { game = this@RouletteActivity.game }
+        rv = RouletteView(this).apply { game = this@RouletteActivity.game; wheel3d = this@RouletteActivity.wheel3d }
         buildFelt()
         rv.onPlaced = { refresh() }
         rv.onIdle = { landed() }
@@ -302,6 +306,7 @@ class RouletteActivity : FeltActivity() {
         val me = game.seats[0]
         Prefs.setPoints(this, me.points + me.onTable())
         diary(game.record().subList(recordAt, game.record().size)); recordAt = game.record().size
+        com.metavitae.classiccasino.gl.Shade.error?.let { diary(listOf("3D shader would not build: $it")); com.metavitae.classiccasino.gl.Shade.error = null }
     }
 
     // ------------------------------------------------------------------ test door: bets for you and spins

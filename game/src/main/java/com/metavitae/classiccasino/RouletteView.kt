@@ -68,41 +68,46 @@ class RouletteView(c: Context) : FeltView(c) {
     /** If the screen was not drawn for a while (phone off mid-spin), settle the ball now. */
     fun settle() { if (spinAt >= 0) { finish(); wasBusy = false; onIdle?.invoke(); invalidate() } }
     private fun finish() {
-        ballRel = pocketDeg(result); spinAt = -1
+        ballRel = pocketDeg(result); spinAt = -1; ballU = 1f; ballLift = 0f
         wheelDeg = w0 + 600f
     }
 
-    // ------------------------------------------------------------------ drawing
+    // ------------------------------------------------------------------ timing (shared by the flat and the 3D wheel)
+    /** The ball: 0 on the track .. 1 in its pocket, and a hop (in wheel radii) while it bounces. */
+    private var ballU = 1f
+    private var ballLift = 0f
+
+    private fun step(now: Long) {
+        if (spinAt < 0) return
+        val f = ((now - spinAt).toFloat() / spinMs).coerceIn(0f, 1f)
+        wheelDeg = w0 + 600f * (1f - (1f - f).pow(2))
+        val land = 0.8f
+        val fb = (f / land).coerceIn(0f, 1f)
+        ballRel = r0 + (rTarget - r0) * (1f - (1f - fb).pow(3))
+        // on the track, then it drops and bounces over a few pockets
+        when {
+            f < 0.5f -> { ballU = 0f; ballLift = 0f }
+            f < land -> {
+                val uu = (f - 0.5f) / (land - 0.5f)
+                ballU = uu.pow(0.6f)
+                ballLift = 0.07f * abs(sin(3f * PI.toFloat() * uu)) * (1f - uu)
+                val k = (uu * 3f).toInt()
+                if (k > ticks && k <= 3) { ticks = k; Sfx.ball(if (k == 3) Sfx.LAND else Sfx.BOUNCE) }
+            }
+            else -> { ballU = 1f; ballLift = 0f }
+        }
+        if (f >= 1f) { finish(); wasBusy = true } else postInvalidateOnAnimation()
+    }
+    private fun idleCheck() { if (wasBusy && spinAt < 0) { wasBusy = false; post { onIdle?.invoke() } } }
+
+    // ------------------------------------------------------------------ the flat wheel (when 3D is off)
     override fun drawGame(cv: Canvas, g: Geo, now: Long) {
         val game = this.game ?: return
+        step(now)
         val R = g.fh * 0.42f
         val wx = g.cx; val wy = g.cy - g.fh * 0.02f
         val rim = R * 0.905f; val pocketR = R * 0.70f
-        var radius = pocketR
-
-        if (spinAt >= 0) {
-            val t = (now - spinAt).toFloat()
-            val f = (t / spinMs).coerceIn(0f, 1f)
-            wheelDeg = w0 + 600f * (1f - (1f - f).pow(2))
-            val land = 0.8f
-            val fb = (f / land).coerceIn(0f, 1f)
-            ballRel = r0 + (rTarget - r0) * (1f - (1f - fb).pow(3))
-            // on the track, then it drops and bounces over a few pockets
-            radius = when {
-                f < 0.5f -> rim
-                f < land -> {
-                    val uu = (f - 0.5f) / (land - 0.5f)
-                    val base = rim + (pocketR - rim) * uu.pow(0.6f)
-                    val hop = R * 0.07f * abs(sin(3f * PI.toFloat() * uu)) * (1f - uu)
-                    val k = (uu * 3f).toInt()
-                    if (k > ticks && k <= 3) { ticks = k; Sfx.ball(if (k == 3) Sfx.LAND else Sfx.BOUNCE) }
-                    base + hop
-                }
-                else -> pocketR
-            }
-            if (f >= 1f) { finish(); wasBusy = true }
-            else postInvalidateOnAnimation()
-        }
+        val radius = rim + (pocketR - rim) * ballU + R * ballLift
 
         drawWheel(cv, wx, wy, R)
         // the ball
@@ -124,8 +129,13 @@ class RouletteView(c: Context) : FeltView(c) {
             tp.color = Color.WHITE; tp.typeface = Typeface.DEFAULT_BOLD; tp.textSize = cr * 1.05f; tp.alpha = 255
             cv.drawText("$result", wx, wy + tp.textSize * 0.36f, tp)
         }
+        drawSides(cv, g, game)
+        idleCheck()
+    }
 
-        // the last numbers, newest on top, right of the wheel
+    /** The last numbers (newest on top, right of the wheel) and your chips (left of it). */
+    private fun drawSides(cv: Canvas, g: Geo, game: Roulette) {
+        val wy = g.cy - g.fh * 0.02f
         val res = game.results()
         val hx = g.cx + g.fw * 0.375f
         val hr = g.fw * 0.03f
@@ -140,11 +150,53 @@ class RouletteView(c: Context) : FeltView(c) {
             tp.color = Color.WHITE; tp.textSize = hr * 0.95f; tp.typeface = Typeface.DEFAULT_BOLD; tp.alpha = 255
             cv.drawText("$n", hx, y + tp.textSize * 0.36f, tp)
         }
-        // your chips on the table, left of the wheel
         val on = if (betShown >= 0) betShown else game.seats[0].onTable()
         if (on > 0) drawChips(cv, g.cx - g.fw * 0.375f, wy + g.fh * 0.04f, g.cw * 0.32f, on)
+    }
 
-        if (wasBusy && spinAt < 0) { wasBusy = false; post { onIdle?.invoke() } }
+    // ------------------------------------------------------------------ the 3D wheel (founder, Nov 23: route 3)
+    /** Set by RouletteActivity: the wheel drawn in real 3D by GL; this view then keeps the timing and the words. */
+    var wheel3d: com.metavitae.classiccasino.gl.Wheel3D? = null
+    private var feltKey = ""
+
+    override fun draw3d(cv: Canvas, g: Geo, now: Long) {
+        val w3 = wheel3d ?: return
+        val game = this.game
+        step(now)
+        // the felt picture (felt, last numbers, chips) is painted again only when something on it changes
+        val res = game?.results()
+        val key = "$placing|${game != null}|${res?.size}|${res?.lastOrNull()}|${spinAt >= 0}|${if (betShown >= 0) betShown else game?.seats?.get(0)?.onTable()}"
+        if (key != feltKey || w3.felt == null) { feltKey = key; w3.felt = paintFelt(game) }
+        w3.feltAlpha = if (placing) (if (arMode) 0.75f else 0.55f) else 1f
+        w3.liteCy = if (height > 0) g.cy / height else 0.56f
+        w3.showGame = !placing && game != null
+        w3.wheelDeg = wheelDeg
+        w3.ballOn = !ballRel.isNaN(); w3.ballDeg = wheelDeg + (if (ballRel.isNaN()) 0f else ballRel)
+        w3.ballU = ballU; w3.ballLift = ballLift / 0.07f * 0.10f
+        w3.number = if (spinAt < 0 && result >= 0) result else -1
+        // Google AR lost the table mid-game: the wheel goes on at a fixed tilt, with a word on top
+        if (arMode && (arQuad == null || !arPinned) && !placing && game != null) {
+            pillCentered(cv, width / 2f, g.cy - g.fh / 2 - dp(26f),
+                if (arLostLong) context.say("Lost the table. Aim at it and tap it", "Perdí la mesa. Apunta a ella y tócala")
+                else context.say("Point back at the table", "Apunta otra vez a la mesa"), true)
+            postInvalidateDelayed(250)
+        }
+        if (placing && !arMode) postInvalidateOnAnimation()
+        idleCheck()
+    }
+
+    /** The felt as a 1024 x 1024 picture for GL (squeezed in depth; GL lays it back out at the felt's real shape). */
+    private fun paintFelt(game: Roulette?): Bitmap {
+        val n = 1024
+        val bmp = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val lw = n.toFloat(); val lh = lw * 0.66f
+        c.scale(1f, n / lh)
+        val fw = lw / com.metavitae.classiccasino.gl.Wheel3D.MARGIN; val fh = fw * 0.66f; val cw = fw * 0.125f
+        val g = Geo(lw / 2f, lh / 2f, fw, fh, cw, cw * 1.42f)
+        drawFelt(c, g, 1f)
+        if (!placing && game != null) drawSides(c, g, game)
+        return bmp
     }
 
     private fun drawWheel(cv: Canvas, wx: Float, wy: Float, R: Float) {

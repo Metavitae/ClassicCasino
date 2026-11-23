@@ -40,6 +40,8 @@ abstract class FeltView(c: Context) : View(c) {
     /** Google AR has lost the table a while: a tap on the screen puts it back. */
     @Volatile var arLostLong = false
     var onArTap: ((Float, Float) -> Unit)? = null
+    /** The table is drawn in real 3D by GL (under this view): this view then draws only words on top (draw3d). */
+    var gl3d = false
     private val warp = android.graphics.Matrix()
 
     protected val motion = ValueAnimator.areAnimatorsEnabled()
@@ -55,6 +57,8 @@ abstract class FeltView(c: Context) : View(c) {
     /** False while there is nothing of the game to draw yet. */
     abstract fun hasGame(): Boolean
     abstract fun drawGame(cv: Canvas, g: Geo, now: Long)
+    /** With gl3d: keep the game's timing going and draw only what goes over the 3D picture. */
+    protected open fun draw3d(cv: Canvas, g: Geo, now: Long) {}
 
     class Geo(val cx: Float, val cy: Float, val fw: Float, val fh: Float, val cw: Float, val ch: Float)
     protected fun geo(): Geo {
@@ -87,6 +91,7 @@ abstract class FeltView(c: Context) : View(c) {
         val g = geo()
         val now = SystemClock.uptimeMillis()
         val has = hasGame()
+        if (gl3d) { draw3d(cv, g, now); return }
         if (arMode) {
             // the same table, warped onto the real table top in true perspective
             val q = arQuad
