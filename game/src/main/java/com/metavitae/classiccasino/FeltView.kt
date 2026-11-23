@@ -37,6 +37,8 @@ abstract class FeltView(c: Context) : View(c) {
     var arMode = false
     @Volatile var arQuad: FloatArray? = null
     var arPinned = false
+    /** Google AR has lost the table a while: a tap on the screen puts it back. */
+    @Volatile var arLostLong = false
     var onArTap: ((Float, Float) -> Unit)? = null
     private val warp = android.graphics.Matrix()
 
@@ -65,7 +67,12 @@ abstract class FeltView(c: Context) : View(c) {
 
     // ------------------------------------------------------------------ touch: place the table
     override fun onTouchEvent(e: MotionEvent): Boolean {
-        if (!placing) return false
+        if (!placing) {
+            // mid-game with the table lost: a tap puts it back where you tap
+            if (!(arMode && arLostLong && arQuad == null)) return false
+            if (e.action == MotionEvent.ACTION_UP) { performClick(); onArTap?.invoke(e.x, e.y) }
+            return true
+        }
         if (arMode) { if (e.action == MotionEvent.ACTION_UP) { performClick(); onArTap?.invoke(e.x, e.y) }; return true }
         if (e.action == MotionEvent.ACTION_DOWN || e.action == MotionEvent.ACTION_MOVE || e.action == MotionEvent.ACTION_UP) {
             anchorY = e.y; invalidate()
@@ -84,10 +91,15 @@ abstract class FeltView(c: Context) : View(c) {
             // the same table, warped onto the real table top in true perspective
             val q = arQuad
             if (q == null || !arPinned) {
-                tp.textSize = dp(16f); tp.typeface = Typeface.DEFAULT_BOLD; tp.color = Color.WHITE; tp.alpha = 230; tp.textAlign = Paint.Align.CENTER
-                if (arPinned && !placing) cv.drawText(context.say("Point back at the table", "Apunta otra vez a la mesa"), width / 2f, height * 0.5f, tp)
                 if (placing || !has) return
-                // lost the table for a moment: the game goes on, drawn flat below
+                // lost the table: the game goes on, drawn flat, with a word on top of it
+                drawFelt(cv, g, 1f)
+                drawGame(cv, g, now)
+                pillCentered(cv, width / 2f, g.cy - g.fh / 2 - dp(26f),
+                    if (arLostLong) context.say("Lost the table. Aim at it and tap it", "Perdí la mesa. Apunta a ella y tócala")
+                    else context.say("Point back at the table", "Apunta otra vez a la mesa"), true)
+                postInvalidateDelayed(250)
+                return
             } else {
             val src = floatArrayOf(g.cx - g.fw / 2, g.cy - g.fh / 2, g.cx + g.fw / 2, g.cy - g.fh / 2, g.cx + g.fw / 2, g.cy + g.fh / 2, g.cx - g.fw / 2, g.cy + g.fh / 2)
             warp.setPolyToPoly(src, 0, q, 0, 4)

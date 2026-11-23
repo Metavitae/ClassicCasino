@@ -43,7 +43,7 @@ fun Context.say(en: String, es: String) = if (Prefs.spanish(this)) es else en
 
 /**
  * The diaries: plain lines in Android/data/com.metavitae.classiccasino/files/ (only game steps, never pictures):
- * blackjack.txt, holdem.txt, and app.txt for the opening and the rest.
+ * blackjack.txt, holdem.txt, roulette.txt, and app.txt for the opening and the rest.
  */
 object Diary {
     fun file(c: Context, name: String = "blackjack.txt") = File(c.getExternalFilesDir(null), name)

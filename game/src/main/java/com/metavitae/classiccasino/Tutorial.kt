@@ -7,10 +7,15 @@ import android.widget.LinearLayout
 
 /** How it works: opens once after the first install, and any time from "How it works" or "?". */
 object Tutorial {
-    const val BLACKJACK = 0; const val HOLDEM = 1
+    const val BLACKJACK = 0; const val HOLDEM = 1; const val ROULETTE = 2
     fun show(a: Activity, root: FrameLayout, onDone: () -> Unit) = show(a, root, BLACKJACK, onDone)
     fun show(a: Activity, root: FrameLayout, game: Int, onDone: () -> Unit) {
-        val cards = if (game == HOLDEM) listOf(
+        val cards = if (game == ROULETTE) listOf(
+            Triple("◎", a.say("Place the table", "Pon la mesa"), a.say("Aim at a real table top and tap it. The wheel sits there.", "Apunta a una mesa de verdad y tócala. Ahí aparece la ruleta.")),
+            Triple("●", a.say("Put chips on the board", "Pon fichas en el tablero"), a.say("Pick a chip, then tap a number, a colour, odd or even, a dozen. Tap right on a line between numbers to cover both.", "Elige una ficha y toca un número, un color, par o impar, una docena. Toca justo en la línea entre números para cubrir los dos.")),
+            Triple("◉", a.say("One zero, 37 pockets", "Un cero, 37 casillas"), a.say("One number pays 35 to 1, two pay 17, a dozen or column 2, red or black 1. On 0, red, black, odd and even lose.", "Un número paga 35 a 1, dos pagan 17, docena o columna 2, rojo o negro 1. Si sale 0, pierden rojo, negro, par e impar.")),
+            Triple("★", a.say("Fun points", "Puntos de diversión"), a.say("Points are just for fun: never money, never traded. You see them at the end of each spin.", "Los puntos son solo para divertirse: nunca dinero, nunca se cambian. Los ves al final de cada tirada."))
+        ) else if (game == HOLDEM) listOf(
             Triple("◎", a.say("Place the table", "Pon la mesa"), a.say("Aim at a real table top and tap it. Three phone players sit down with you.", "Apunta a una mesa de verdad y tócala. Tres jugadores del teléfono se sientan contigo.")),
             Triple("♦", a.say("Two cards, five shared", "Dos cartas, cinco para todos"), a.say("Your two cards are only yours. Five cards come face up in the middle, for everyone.", "Tus dos cartas son solo tuyas. En medio salen cinco cartas boca arriba, para todos.")),
             Triple("●", a.say("Your move", "Tu jugada"), a.say("Check: bet nothing. Call: match the bet. Raise: bet more. Fold: drop out of the hand.", "Paso: no apuestas. Igualo: pones lo mismo. Subo: apuestas más. Me retiro: dejas la mano.")),

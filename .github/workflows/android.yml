@@ -30,6 +30,9 @@ jobs:
       - name: Hold'em rules checks (the engine's real code, on the computer)
         run: java -cp engine/build/main com.metavitae.classiccasino.engine.HoldemTests
 
+      - name: Roulette rules checks (the engine's real code, on the computer)
+        run: java -cp engine/build/main com.metavitae.classiccasino.engine.RouletteTests engine/build/roulette-record-sample.txt
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -46,6 +49,7 @@ jobs:
           V=$(grep versionName game/build.gradle.kts | sed 's/.*"\(.*\)".*/\1/')
           cp game/build/outputs/apk/debug/game-debug.apk ClassicCasino-$V-b${{ github.run_number }}.apk
           cp engine/build/record-sample.txt blackjack-record-sample.txt
-          gh release create "b${{ github.run_number }}" ClassicCasino-$V-b${{ github.run_number }}.apk blackjack-record-sample.txt \
+          cp engine/build/roulette-record-sample.txt roulette-record-sample.txt
+          gh release create "b${{ github.run_number }}" ClassicCasino-$V-b${{ github.run_number }}.apk blackjack-record-sample.txt roulette-record-sample.txt \
             --prerelease --title "Classic Casino $V build ${{ github.run_number }}" \
             --notes "Test build (test-only signing key). Commit ${{ github.sha }}."

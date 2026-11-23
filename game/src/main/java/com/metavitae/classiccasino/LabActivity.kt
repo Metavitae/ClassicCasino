@@ -27,8 +27,10 @@ class LabActivity : ComponentActivity() {
             Look.button(this, say("Rule checks", "Revisar reglas"), Look.Kind.GOLD) { checks() },
             Look.button(this, say("20,000 hands", "20,000 manos"), Look.Kind.TEAL) { longRun() }
         ), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16f); bottomMargin = dp(12f) })
-        col.addView(Look.button(this, say("Hold'em rule checks", "Revisar reglas de Hold'em"), Look.Kind.GOLD) { holdemChecks() },
-            LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12f) })
+        col.addView(Look.row(this, 10f,
+            Look.button(this, say("Hold'em checks", "Reglas de Hold'em"), Look.Kind.GOLD) { holdemChecks() },
+            Look.button(this, say("Roulette checks", "Reglas de ruleta"), Look.Kind.GOLD) { rouletteChecks() }
+        ), LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12f) })
         out = Look.text(this, "Google AR: " + ArTable.status(this) + "\n" + say("Diary: ", "Diario: ") + Diary.file(this).absolutePath, 13f, false, Look.MUTED).apply {
             background = Look.glass(this@LabActivity, 16f); setPadding(dp(14f), dp(14f), dp(14f), dp(14f)); setTextIsSelectable(true)
         }
@@ -55,6 +57,18 @@ class LabActivity : ComponentActivity() {
             val text = say("Hold'em: $ok of ${res.size} checks pass", "Hold'em: pasan $ok de ${res.size} revisiones") + "\n\n" +
                 res.joinToString("\n") { (if (it.ok) "✓ " else "✗ ") + it.name + if (it.detail.isEmpty()) "" else " — " + it.detail }
             Diary.write(this, listOf("LAB holdem checks: $ok/${res.size}"), "holdem.txt")
+            runOnUiThread { out.text = text }
+        }.start()
+    }
+
+    private fun rouletteChecks() {
+        out.text = say("Running… (a few seconds)", "Revisando… (unos segundos)")
+        Thread {
+            val res = com.metavitae.classiccasino.engine.RouletteTests().run()
+            val ok = res.count { it.ok }
+            val text = say("Roulette: $ok of ${res.size} checks pass", "Ruleta: pasan $ok de ${res.size} revisiones") + "\n\n" +
+                res.joinToString("\n") { (if (it.ok) "✓ " else "✗ ") + it.name + if (it.detail.isEmpty()) "" else " — " + it.detail }
+            Diary.write(this, listOf("LAB roulette checks: $ok/${res.size}"), "roulette.txt")
             runOnUiThread { out.text = text }
         }.start()
     }

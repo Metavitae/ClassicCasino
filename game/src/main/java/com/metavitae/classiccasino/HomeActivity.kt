@@ -16,7 +16,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 /**
  * Home, laid out like Marblation's (the founder's UI guide): one glass panel with tap-again buttons, the big main
  * button at the bottom, How it works and Lab under it. Three game tiles because there are three games;
- * tap one to pick it, Play opens it. Blackjack and Hold'em are playable, Roulette comes next.
+ * tap one to pick it, Play opens it. All three are playable.
  */
 class HomeActivity : ComponentActivity() {
     private lateinit var root: FrameLayout
@@ -50,7 +50,7 @@ class HomeActivity : ComponentActivity() {
         col.addView(Look.row(this, 10f,
             tile("♠", "Blackjack", null, true),
             tile("♦", "Hold'em", null, true),
-            tile("◎", say("Roulette", "Ruleta"), say("Soon", "Pronto"), false)
+            tile("◎", say("Roulette", "Ruleta"), null, true)
         ))
         paintTiles()
 
@@ -93,7 +93,7 @@ class HomeActivity : ComponentActivity() {
         t.background = Look.glass(this, 18f, if (sel) 0x40D9B46A else Look.GLASS, if (sel) Look.GOLD else Look.EDGE)
         t.alpha = if (on) 1f else 0.6f
     }
-    private fun play() = startActivity(Intent(this, if (picked() == 1) HoldemActivity::class.java else TableActivity::class.java))
+    private fun play() = startActivity(Intent(this, when (picked()) { 1 -> HoldemActivity::class.java; 2 -> RouletteActivity::class.java; else -> TableActivity::class.java }))
 
     private fun tile(sym: String, name: String, soon: String?, on: Boolean) = TextView(this).apply {
         val all = if (soon == null) "$sym\n$name" else "$sym\n$name\n$soon"

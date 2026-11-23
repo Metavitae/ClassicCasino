@@ -89,11 +89,15 @@ abstract class FeltActivity : ComponentActivity() {
     private fun startAr() {
         val a = ArTable(this,
             onCorners = { q -> felt.arQuad = q; felt.postInvalidate() },
-            onPinned = { ok -> runOnUiThread {
+            onPinned = { ok, missed -> runOnUiThread {
                 felt.arPinned = ok
-                if (!ok && tapAsked && placingNow()) Toast.makeText(this, say("Can't see the table yet. Move the phone slowly over it, then tap.", "Aún no veo la mesa. Mueve el teléfono despacio sobre ella y toca."), Toast.LENGTH_SHORT).show()
+                if (missed && tapAsked) Toast.makeText(this, say("Can't see the table yet. Move the phone slowly over it, then tap.", "Aún no veo la mesa. Mueve el teléfono despacio sobre ella y toca."), Toast.LENGTH_SHORT).show()
                 tapAsked = false
                 refresh()
+            } },
+            onLost = { long, note -> runOnUiThread {
+                felt.arLostLong = long; felt.invalidate()
+                if (note != null) diary(listOf("Google AR: $note"))
             } })
         ar = a
         preview.visibility = View.GONE

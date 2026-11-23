@@ -5,10 +5,12 @@ import android.opengl.GLES11Ext
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.opengl.Matrix
+import android.os.SystemClock
 import com.google.ar.core.Anchor
 import com.google.ar.core.ArCoreApk
 import com.google.ar.core.Config
 import com.google.ar.core.Coordinates2d
+import com.google.ar.core.HitResult
 import com.google.ar.core.Plane
 import com.google.ar.core.Session
 import com.google.ar.core.TrackingState
@@ -25,7 +27,14 @@ import kotlin.math.sqrt
  * frame the four corners of the felt are worked out on screen, so TableView can draw the same table in true perspective.
  * Same pattern as Marblation's building screen.
  */
-class ArTable(private val a: Activity, private val onCorners: (FloatArray?) -> Unit, private val onPinned: (Boolean) -> Unit) : GLSurfaceView.Renderer {
+class ArTable(
+    private val a: Activity,
+    private val onCorners: (FloatArray?) -> Unit,
+    /** pinned = a felt is on the table; missed = a tap just now found no table top. */
+    private val onPinned: (pinned: Boolean, missed: Boolean) -> Unit,
+    /** lostLong = the table has been out of sight a while (the guest may tap to put it back); note = a diary line. */
+    private val onLost: (lostLong: Boolean, note: String?) -> Unit = { _, _ -> }
+) : GLSurfaceView.Renderer {
     companion object {
         /** True only when Google AR is on this phone and ready (it may answer "still checking" at first). */
         fun status(a: Activity): ArCoreApk.Availability = runCatching { ArCoreApk.getInstance().checkAvailability(a) }.getOrDefault(ArCoreApk.Availability.UNSUPPORTED_DEVICE_NOT_CAPABLE)
@@ -45,6 +54,9 @@ class ArTable(private val a: Activity, private val onCorners: (FloatArray?) -> U
     @Volatile private var clearAsked = false
     private var anchor: Anchor? = null
     private val fwd = FloatArray(3); private val right = FloatArray(3)
+    /** Where the felt's middle was last seen on screen, to find the table again by itself. */
+    private var lastCenter: FloatArray? = null
+    private var lostSince = 0L; private var lostWhy = ""; private var lostLong = false; private var lastFind = 0L
 
     private var tex = 0; private var prog = 0; private var w = 1; private var h = 1
     @Volatile private var geoSet = false
@@ -103,31 +115,36 @@ class ArTable(private val a: Activity, private val onCorners: (FloatArray?) -> U
             if (frame.timestamp != 0L) drawCamera()
             val cam = frame.camera
 
-            if (clearAsked) { clearAsked = false; anchor?.detach(); anchor = null; onPinned(false) }
+            if (clearAsked) { clearAsked = false; anchor?.detach(); anchor = null; lastCenter = null; onPinned(false, false) }
             tap?.let { t ->
                 tap = null
                 if (cam.trackingState == TrackingState.TRACKING) {
                     // a real table top first; if none is found yet, a best guess at about a metre (it firms up as you move)
-                    val hit = frame.hitTest(t[0], t[1]).firstOrNull { r ->
-                        val tr = r.trackable
-                        tr is Plane && tr.type == Plane.Type.HORIZONTAL_UPWARD_FACING && tr.isPoseInPolygon(r.hitPose)
-                    } ?: frame.hitTestInstantPlacement(t[0], t[1], 1.0f).firstOrNull()
-                    val made = hit?.let { runCatching { it.createAnchor() }.getOrNull() }
-                    if (made != null) {
-                        anchor?.detach(); anchor = made
-                        // the guest's edge of the felt faces the phone that placed it
-                        val p = made.pose; val c = cam.pose
-                        var fx = p.tx() - c.tx(); var fz = p.tz() - c.tz()
-                        val l = sqrt(fx * fx + fz * fz).coerceAtLeast(1e-4f); fx /= l; fz /= l
-                        fwd[0] = fx; fwd[1] = 0f; fwd[2] = fz
-                        right[0] = -fz; right[1] = 0f; right[2] = fx
-                        onPinned(true)
-                    } else onPinned(false)
-                }
+                    val hit = planeHit(frame, t[0], t[1]) ?: frame.hitTestInstantPlacement(t[0], t[1], 1.0f).firstOrNull()
+                    if (pin(hit, cam)) onPinned(true, false) else onPinned(anchor != null, true)
+                } else onPinned(anchor != null, true)
             }
 
+            val now = SystemClock.uptimeMillis()
+            // Google AR gave up on this anchor for good (a long loss resets its map): drop it and look for the table again
+            anchor?.let { if (it.trackingState == TrackingState.STOPPED) { it.detach(); anchor = null; lostWhy += " · anchor stopped" } }
             val an = anchor
-            if (cam.trackingState != TrackingState.TRACKING || an == null || an.trackingState != TrackingState.TRACKING) { onCorners(null); return }
+            if (cam.trackingState != TrackingState.TRACKING || an == null || an.trackingState != TrackingState.TRACKING) {
+                if (lastCenter != null && lostSince == 0L) { lostSince = now; lostWhy = "camera ${cam.trackingState}" + (if (cam.trackingState != TrackingState.TRACKING) " (${cam.trackingFailureReason})" else "") + ", anchor ${an?.trackingState ?: "none"}" }
+                if (lostSince != 0L && !lostLong && now - lostSince > 2500) { lostLong = true; onLost(true, "lost the table: $lostWhy") }
+                // the anchor is gone but the camera sees again: put the felt back on the table top where it was last seen
+                val c = lastCenter
+                if (anchor == null && c != null && cam.trackingState == TrackingState.TRACKING && now - lastFind > 400) {
+                    lastFind = now
+                    if (pin(planeHit(frame, c[0], c[1]), cam)) lostWhy += " · found again by itself"
+                }
+                onCorners(null); return
+            }
+            if (lostSince != 0L) {
+                val ms = now - lostSince
+                if (ms > 1000) onLost(false, "table back after ${"%.1f".format(ms / 1000f)} s ($lostWhy)") else if (lostLong) onLost(false, null)
+                lostSince = 0L; lostLong = false; lostWhy = ""
+            }
             cam.getViewMatrix(viewM, 0); cam.getProjectionMatrix(proj, 0, 0.03f, 60f)
             Matrix.multiplyMM(vp, 0, proj, 0, viewM, 0)
             val p = an.pose
@@ -147,8 +164,26 @@ class ArTable(private val a: Activity, private val onCorners: (FloatArray?) -> U
                 out[i * 2] = (r[0] / r[3] + 1f) / 2f * w
                 out[i * 2 + 1] = (1f - r[1] / r[3]) / 2f * h
             }
+            lastCenter = floatArrayOf((out[0] + out[2] + out[4] + out[6]) / 4f, (out[1] + out[3] + out[5] + out[7]) / 4f)
             onCorners(out)
         } catch (e: Exception) { onCorners(null) }
+    }
+
+    private fun planeHit(frame: com.google.ar.core.Frame, x: Float, y: Float): HitResult? = frame.hitTest(x, y).firstOrNull { r ->
+        val tr = r.trackable
+        tr is Plane && tr.type == Plane.Type.HORIZONTAL_UPWARD_FACING && tr.isPoseInPolygon(r.hitPose)
+    }
+
+    /** Pins the felt at this hit, its guest edge facing the phone. False when there was nothing to pin to. */
+    private fun pin(hit: HitResult?, cam: com.google.ar.core.Camera): Boolean {
+        val made = hit?.let { runCatching { it.createAnchor() }.getOrNull() } ?: return false
+        anchor?.detach(); anchor = made
+        val p = made.pose; val c = cam.pose
+        var fx = p.tx() - c.tx(); var fz = p.tz() - c.tz()
+        val l = sqrt(fx * fx + fz * fz).coerceAtLeast(1e-4f); fx /= l; fz /= l
+        fwd[0] = fx; fwd[1] = 0f; fwd[2] = fz
+        right[0] = -fz; right[1] = 0f; right[2] = fx
+        return true
     }
 
     private fun drawCamera() {

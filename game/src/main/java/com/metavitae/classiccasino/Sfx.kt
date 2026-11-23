@@ -14,6 +14,7 @@ import android.os.Looper
 object Sfx {
     const val DEAL = 0; const val FLIP = 1; const val SHUFFLE = 2; const val FOLD = 3
     const val CHIP = 4; const val COLLECT = 5; const val CHECK = 6
+    const val LAUNCH = 0; const val BOUNCE = 1; const val LAND = 2
 
     private var pool: SoundPool? = null
     private var app: Context? = null
@@ -56,6 +57,19 @@ object Sfx {
             CHIP -> play("sfx_chip_lay_${(1..3).random()}", 0.75f, 0.96f + Math.random().toFloat() * 0.08f)
             COLLECT -> play("sfx_chips_stack_1", 0.8f)
             CHECK -> play("sfx_chips_collide_1", 0.35f, 1.2f)
+        }
+    }
+
+    /**
+     * The roulette ball. No real roulette recording yet: stand-ins from the same CC0 table pack (a card fan for the
+     * throw, small chip clicks played high and quiet for the hops and the drop).
+     */
+    fun ball(kind: Int) {
+        if (!on()) return
+        when (kind) {
+            LAUNCH -> play("sfx_card_fan_1", 0.45f, 1.25f)
+            BOUNCE -> play("sfx_chips_collide_1", 0.3f, 1.8f + Math.random().toFloat() * 0.15f)
+            LAND -> play("sfx_chips_collide_1", 0.45f, 1.45f)
         }
     }
 
