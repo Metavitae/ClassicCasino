@@ -12,7 +12,6 @@ import com.metavitae.classiccasino.engine.Roulette
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
-import kotlin.math.tan
 
 /**
  * The roulette wheel in real 3D on the table (founder, Nov 23: "Could the roulette be 3D?" -> route 3, native 3D).
@@ -67,7 +66,6 @@ class Wheel3D : Scene3D {
 
     private val vp = FloatArray(16); private val table = FloatArray(16); private val eye = FloatArray(3)
     private val base = FloatArray(16); private val mm = FloatArray(16); private val mvp = FloatArray(16); private val tmp = FloatArray(16)
-    private val liteV = FloatArray(16); private val liteP = FloatArray(16); private val shift = FloatArray(16); private val pv = FloatArray(16)
 
     override fun glInit() {
         Shade.init(); feltTex.lost(); headTex.lost(); numTex.lost(); numShown = -2
@@ -124,15 +122,7 @@ class Wheel3D : Scene3D {
     }
 
     override fun drawLite(w: Int, h: Int) {
-        // a fixed tilt, far enough that the felt is 94% of the screen wide, its middle where the felt was tapped
-        val aspect = w / h.toFloat().coerceAtLeast(1f); val fov = 40f
-        val tanH = tan(Math.toRadians(fov / 2.0)).toFloat() * aspect
-        val d = FW / (2f * .94f * tanH); val elev = Math.toRadians(52.0)
-        eye[0] = 0f; eye[1] = (d * sin(elev)).toFloat(); eye[2] = (d * cos(elev)).toFloat()
-        Matrix.setLookAtM(liteV, 0, eye[0], eye[1], eye[2], 0f, 0f, 0f, 0f, 1f, 0f)
-        Matrix.perspectiveM(liteP, 0, fov, aspect, .03f, 30f)
-        Matrix.setIdentityM(shift, 0); shift[13] = 1f - 2f * liteCy
-        Matrix.multiplyMM(pv, 0, shift, 0, liteP, 0); Matrix.multiplyMM(vp, 0, pv, 0, liteV, 0)
+        LiteCam.make(w, h, liteCy, vp, eye)
         Matrix.setIdentityM(table, 0)
         draw()
     }

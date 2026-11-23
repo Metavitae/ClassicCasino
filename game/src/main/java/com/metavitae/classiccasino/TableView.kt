@@ -187,9 +187,7 @@ class TableView(c: Context) : FeltView(c) {
         val x = shoeX(g) + (tx - shoeX(g)) * e
         val y = shoeY(g) + (ty - shoeY(g)) * e
         val rot = (1f - e) * -18f
-        cv.save(); cv.rotate(rot, x, y)
         val sc = 0.92f + 0.08f * e
-        if (faceUp && f > 0.35f) drawFace(cv, x, y, w * sc, h * sc, card, 1f) else drawBack(cv, x, y, w * sc, h * sc, 1f, 0f)
-        cv.restore()
+        if (faceUp && f > 0.35f) drawFace(cv, x, y, w * sc, h * sc, card, 1f, rot) else drawBack(cv, x, y, w * sc, h * sc, 1f, rot)
     }
 }

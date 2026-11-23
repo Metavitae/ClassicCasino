@@ -306,7 +306,6 @@ class RouletteActivity : FeltActivity() {
         val me = game.seats[0]
         Prefs.setPoints(this, me.points + me.onTable())
         diary(game.record().subList(recordAt, game.record().size)); recordAt = game.record().size
-        com.metavitae.classiccasino.gl.Shade.error?.let { diary(listOf("3D shader would not build: $it")); com.metavitae.classiccasino.gl.Shade.error = null }
     }
 
     // ------------------------------------------------------------------ test door: bets for you and spins

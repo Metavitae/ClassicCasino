@@ -54,6 +54,9 @@ class TableActivity : FeltActivity() {
     private var recordAt = 0
 
     override val felt: FeltView get() = tv
+    /** The cards and chips in real 3D (founder, Nov 23). `--ez flat true` shows the old flat table, to compare. */
+    private val cards3d by lazy { if (intent.getBooleanExtra("flat", false)) null else com.metavitae.classiccasino.gl.Cards3D() }
+    override val scene: com.metavitae.classiccasino.gl.Scene3D? get() = cards3d
     override val diaryName = "blackjack.txt"
     override fun placingNow() = stage == Stage.PLACE
     override fun help() = Tutorial.show(this, root) {}
@@ -65,7 +68,7 @@ class TableActivity : FeltActivity() {
         table.bet(0, minOf(Prefs.lastBet(this), table.seats[0].points).let { (it / rules.betStep) * rules.betStep }.coerceAtLeast(0))
         recordAt = table.record().size
 
-        tv = TableView(this).apply { table = this@TableActivity.table }
+        tv = TableView(this).apply { cards3d = this@TableActivity.cards3d; table = this@TableActivity.table }
         buildFelt()
         tv.onPlaced = { refresh() }
         tv.onIdle = { onCardsShown() }

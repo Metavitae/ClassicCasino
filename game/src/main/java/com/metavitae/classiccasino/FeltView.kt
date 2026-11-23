@@ -57,8 +57,68 @@ abstract class FeltView(c: Context) : View(c) {
     /** False while there is nothing of the game to draw yet. */
     abstract fun hasGame(): Boolean
     abstract fun drawGame(cv: Canvas, g: Geo, now: Long)
-    /** With gl3d: keep the game's timing going and draw only what goes over the 3D picture. */
-    protected open fun draw3d(cv: Canvas, g: Geo, now: Long) {}
+    /**
+     * With gl3d (the card games): the felt, cards and chips are drawn in 3D by Cards3D; the game still runs its own
+     * drawGame (layout and timing), but every card and chip stack it draws is handed over instead of painted, and the
+     * words it paints are laid onto the table the same way the 3D is seen (Google AR's corners, or the fixed tilt).
+     */
+    var cards3d: com.metavitae.classiccasino.gl.Cards3D? = null
+    private var rec: ArrayList<com.metavitae.classiccasino.gl.Cards3D.Item>? = null
+    private var recScale = 1f; private var recX = 0f; private var recY = 0f
+    private var feltKey3d = ""
+
+    protected open fun draw3d(cv: Canvas, g: Geo, now: Long) {
+        val sc = cards3d ?: return
+        val has = hasGame()
+        if (sc.sheet == null) sc.sheet = paintSheet()
+        val key = "$placing|${feltWords()}"
+        if (key != feltKey3d || sc.felt == null) { feltKey3d = key; sc.felt = paintFelt3d() }
+        sc.feltAlpha = if (placing) (if (arMode) 0.75f else 0.55f) else 1f
+        sc.liteCy = if (height > 0) g.cy / height else 0.56f
+        sc.showGame = !placing && has
+        if (placing || !has) { sc.items = emptyList(); if (placing && !arMode) postInvalidateOnAnimation(); return }
+        val lostAr = arMode && (arQuad == null || !arPinned)
+        val q = if (!lostAr && arMode) arQuad!! else com.metavitae.classiccasino.gl.LiteCam.quad(width, height, g.cy / height.coerceAtLeast(1))
+        val src = floatArrayOf(g.cx - g.fw / 2, g.cy - g.fh / 2, g.cx + g.fw / 2, g.cy - g.fh / 2, g.cx + g.fw / 2, g.cy + g.fh / 2, g.cx - g.fw / 2, g.cy + g.fh / 2)
+        warp.setPolyToPoly(src, 0, q, 0, 4)
+        val list = ArrayList<com.metavitae.classiccasino.gl.Cards3D.Item>()
+        rec = list; recScale = com.metavitae.classiccasino.gl.Wheel3D.FW / g.fw; recX = g.cx; recY = g.cy
+        cv.save(); cv.concat(warp)
+        try { drawGame(cv, g, now) } finally { cv.restore(); rec = null }
+        sc.items = list
+        if (lostAr) {
+            pillCentered(cv, width / 2f, g.cy - g.fh / 2 - dp(26f),
+                if (arLostLong) context.say("Lost the table. Aim at it and tap it", "Perdí la mesa. Apunta a ella y tócala")
+                else context.say("Point back at the table", "Apunta otra vez a la mesa"), true)
+            postInvalidateDelayed(250)
+        }
+    }
+    private fun recCard(x: Float, y: Float, w: Float, h: Float, card: Int, faceUp: Boolean, sx: Float, rot: Float) {
+        rec?.add(com.metavitae.classiccasino.gl.Cards3D.Item(false, (x - recX) * recScale, (y - recY) * recScale, w * recScale, h * recScale, card, faceUp, sx, rot, 0))
+    }
+
+    /** The felt (rim, cloth, gold line, the words) as a 1024 x 1024 picture for GL, squeezed in depth. */
+    protected fun paintFelt3d(): android.graphics.Bitmap {
+        val n = 1024
+        val bmp = android.graphics.Bitmap.createBitmap(n, n, android.graphics.Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp); val lw = n.toFloat(); val lh = lw * 0.66f
+        c.scale(1f, n / lh)
+        val fw = lw / com.metavitae.classiccasino.gl.Wheel3D.MARGIN; val fh = fw * 0.66f; val cw = fw * 0.125f
+        drawFelt(c, Geo(lw / 2f, lh / 2f, fw, fh, cw, cw * 1.42f), 1f)
+        return bmp
+    }
+    /** Every card face (0-51) and the back (52) in one picture for GL: 16 x 5 cells of 128 x 182. */
+    private fun paintSheet(): android.graphics.Bitmap {
+        val C = com.metavitae.classiccasino.gl.Cards3D
+        val bmp = android.graphics.Bitmap.createBitmap(C.SHEET_W, C.SHEET_H, android.graphics.Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        for (i in 0..C.BACK) {
+            val x = (i % C.COLS) * C.CELL_W + C.CELL_W / 2f; val y = (i / C.COLS) * C.CELL_H + C.CELL_H / 2f
+            if (i == C.BACK) drawBack(c, x, y, C.CARD_PX_W, C.CARD_PX_H, 1f, 0f, paintOnly = true)
+            else drawFace(c, x, y, C.CARD_PX_W, C.CARD_PX_H, i, 1f, paintOnly = true)
+        }
+        return bmp
+    }
 
     class Geo(val cx: Float, val cy: Float, val fw: Float, val fh: Float, val cw: Float, val ch: Float)
     protected fun geo(): Geo {
@@ -148,8 +208,9 @@ abstract class FeltView(c: Context) : View(c) {
         tp.letterSpacing = 0f; tp.textAlign = Paint.Align.CENTER
     }
 
-    protected fun drawFace(cv: Canvas, x: Float, y: Float, w: Float, h: Float, card: Int, sx: Float) {
-        cv.save(); cv.translate(x, y); cv.scale(sx, 1f)
+    protected fun drawFace(cv: Canvas, x: Float, y: Float, w: Float, h: Float, card: Int, sx: Float, rot: Float = 0f, paintOnly: Boolean = false) {
+        if (!paintOnly && rec != null) { recCard(x, y, w, h, card, true, sx, rot); return }
+        cv.save(); cv.translate(x, y); cv.rotate(rot); cv.scale(sx, 1f)
         val r = RectF(-w / 2, -h / 2, w / 2, h / 2)
         p.style = Paint.Style.FILL; p.color = 0xFFF8F4EA.toInt(); p.alpha = 255
         p.setShadowLayer(dp(4f), 0f, dp(2f), 0x99000000.toInt())
@@ -175,7 +236,8 @@ abstract class FeltView(c: Context) : View(c) {
         cv.restore()
     }
 
-    protected fun drawBack(cv: Canvas, x: Float, y: Float, w: Float, h: Float, sx: Float, rot: Float) {
+    protected fun drawBack(cv: Canvas, x: Float, y: Float, w: Float, h: Float, sx: Float, rot: Float, paintOnly: Boolean = false) {
+        if (!paintOnly && rec != null) { recCard(x, y, w, h, -1, false, sx, rot); return }
         cv.save(); cv.translate(x, y); cv.rotate(rot); cv.scale(sx, 1f)
         val r = RectF(-w / 2, -h / 2, w / 2, h / 2)
         p.style = Paint.Style.FILL; p.color = 0xFF1B2A4A.toInt(); p.alpha = 255
@@ -194,6 +256,18 @@ abstract class FeltView(c: Context) : View(c) {
     /** The bet on the felt as a stack of chips with the number on top. */
     protected fun drawChips(cv: Canvas, x: Float, y: Float, r: Float, bet: Int) {
         if (bet <= 0) return
+        if (rec != null) {
+            // the stack is 3D; only its number is painted, on top of it
+            rec?.add(com.metavitae.classiccasino.gl.Cards3D.Item(true, (x - recX) * recScale, (y - recY) * recScale, r * 2f * recScale, r * 2f * recScale, 0, true, 1f, 0f, bet))
+            val n = (bet / 50).coerceIn(1, 5)
+            tp.color = Color.WHITE; tp.textSize = r * 0.62f; tp.typeface = Typeface.DEFAULT_BOLD; tp.alpha = 255
+            p.style = Paint.Style.FILL; p.color = 0x99000000.toInt()
+            val ty = y - n * r * 0.30f
+            val tw = tp.measureText("$bet") / 2 + r * 0.18f
+            cv.drawRoundRect(RectF(x - tw, ty - r * 0.36f, x + tw, ty + r * 0.30f), r * 0.3f, r * 0.3f, p)
+            cv.drawText("$bet", x, ty + tp.textSize * 0.3f, tp)
+            return
+        }
         val col = when { bet >= 500 -> 0xFF2B2B33.toInt(); bet >= 100 -> 0xFF1E1E26.toInt(); bet >= 50 -> 0xFF8E2A3B.toInt(); else -> 0xFF2D5FB0.toInt() }
         val layers = (bet / 50).coerceIn(1, 5)
         for (k in 0 until layers) {

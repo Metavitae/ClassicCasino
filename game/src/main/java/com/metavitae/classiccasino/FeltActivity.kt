@@ -138,7 +138,10 @@ abstract class FeltActivity : ComponentActivity() {
         ar?.let { if (hasCam() && !it.resume()) arFailed() }
         lite?.onResume()
     }
-    override fun onPause() { super.onPause(); ar?.pause(); lite?.onPause() }
+    override fun onPause() {
+        super.onPause(); ar?.pause(); lite?.onPause()
+        com.metavitae.classiccasino.gl.Shade.error?.let { diary(listOf("3D shader would not build: $it")); com.metavitae.classiccasino.gl.Shade.error = null }
+    }
     override fun onDestroy() { super.onDestroy(); ar?.close() }
 
     // ------------------------------------------------------------------ camera (picture only, nothing is saved)

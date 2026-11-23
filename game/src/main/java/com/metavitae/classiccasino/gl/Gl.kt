@@ -191,7 +191,13 @@ void main(){ float d = length(vT - vec2(0.5))*2.0; float a = uC.a * smoothstep(1
     private const val TEX_F = """precision mediump float; uniform sampler2D uTex; uniform float uA; varying vec2 vT;
 void main(){ gl_FragColor = texture2D(uTex, vT) * uA; }"""
 
-    fun init() { lit = program(LIT_V, LIT_F); flat = program(FLAT_V, FLAT_F); tex = program(FLAT_V, TEX_F); loc.clear() }
+    /** a card: one cell of the card sheet (uRect), lit by hand (uShade), its round corners cut out */
+    private const val CARD_V = """uniform mat4 uMVP; uniform vec4 uRect; attribute vec3 aP; attribute vec2 aT; varying vec2 vT; void main(){ vT = uRect.xy + aT*uRect.zw; gl_Position = uMVP*vec4(aP,1.0); }"""
+    private const val CARD_F = """precision mediump float; uniform sampler2D uTex; uniform float uShade; varying vec2 vT;
+void main(){ vec4 c = texture2D(uTex, vT); if (c.a < 0.5) discard; gl_FragColor = vec4(c.rgb / c.a * uShade, 1.0); }"""
+    var card = 0
+
+    fun init() { lit = program(LIT_V, LIT_F); flat = program(FLAT_V, FLAT_F); tex = program(FLAT_V, TEX_F); card = program(CARD_V, CARD_F); loc.clear() }
     private val loc = HashMap<String, Int>()
     fun u(p: Int, n: String): Int = loc.getOrPut("$p/$n") { GLES20.glGetUniformLocation(p, n) }
     fun a(p: Int, n: String): Int = loc.getOrPut("$p@$n") { GLES20.glGetAttribLocation(p, n) }
@@ -213,4 +219,35 @@ interface Scene3D {
     fun drawAr(vp: FloatArray, table: FloatArray, eye: FloatArray)
     /** no Google AR (or the table is lost): the table seen from a fixed tilt, where the felt sits on screen */
     fun drawLite(w: Int, h: Int)
+}
+
+/**
+ * The fixed tilt used where there is no Google AR (or it lost the table): the felt 94% of the screen wide, its middle
+ * at cy (0 top .. 1 bottom), seen from 52 degrees up. Shared by the 3D picture and the words drawn over it.
+ */
+object LiteCam {
+    const val FOV = 40f
+    private const val ELEV = 52.0
+    /** fills vp (lens x view) and eye for a w x h screen */
+    fun make(w: Int, h: Int, cy: Float, vp: FloatArray, eye: FloatArray) {
+        val aspect = w / h.toFloat().coerceAtLeast(1f)
+        val tanH = kotlin.math.tan(Math.toRadians(FOV / 2.0)).toFloat() * aspect
+        val d = com.metavitae.classiccasino.ArTable.FELT_W / (2f * .94f * tanH); val e = Math.toRadians(ELEV)
+        eye[0] = 0f; eye[1] = (d * sin(e)).toFloat(); eye[2] = (d * cos(e)).toFloat()
+        val v = FloatArray(16); val p = FloatArray(16); val s = FloatArray(16); val pv = FloatArray(16)
+        Matrix.setLookAtM(v, 0, eye[0], eye[1], eye[2], 0f, 0f, 0f, 0f, 1f, 0f)
+        Matrix.perspectiveM(p, 0, FOV, aspect, .03f, 30f)
+        Matrix.setIdentityM(s, 0); s[13] = 1f - 2f * cy
+        Matrix.multiplyMM(pv, 0, s, 0, p, 0); Matrix.multiplyMM(vp, 0, pv, 0, v, 0)
+    }
+    /** the felt's four corners on screen (far-left, far-right, near-right, near-left), as ArTable gives them */
+    fun quad(w: Int, h: Int, cy: Float): FloatArray {
+        val vp = FloatArray(16); make(w, h, cy, vp, FloatArray(3))
+        val hw = com.metavitae.classiccasino.ArTable.FELT_W / 2; val hd = com.metavitae.classiccasino.ArTable.FELT_D / 2
+        val pts = arrayOf(floatArrayOf(-hw, -hd), floatArrayOf(hw, -hd), floatArrayOf(hw, hd), floatArrayOf(-hw, hd))
+        val out = FloatArray(8); val r = FloatArray(4)
+        for (i in 0..3) { Matrix.multiplyMV(r, 0, vp, 0, floatArrayOf(pts[i][0], 0f, pts[i][1], 1f), 0)
+            out[i * 2] = (r[0] / r[3] + 1f) / 2f * w; out[i * 2 + 1] = (1f - r[1] / r[3]) / 2f * h }
+        return out
+    }
 }

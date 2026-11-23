@@ -42,6 +42,9 @@ class HoldemActivity : FeltActivity() {
     private var nextName = 3
 
     override val felt: FeltView get() = hv
+    /** The cards and chips in real 3D (founder, Nov 23). `--ez flat true` shows the old flat table, to compare. */
+    private val cards3d by lazy { if (intent.getBooleanExtra("flat", false)) null else com.metavitae.classiccasino.gl.Cards3D() }
+    override val scene: com.metavitae.classiccasino.gl.Scene3D? get() = cards3d
     override val diaryName = "holdem.txt"
     override fun placingNow() = stage == Stage.PLACE
     override fun help() = Tutorial.show(this, root, Tutorial.HOLDEM) {}
@@ -54,7 +57,7 @@ class HoldemActivity : FeltActivity() {
         game.sit(names[1], false, HoldemBot.BOLD, Holdem.START)
         game.sit(names[2], false, HoldemBot.BLUFFER, Holdem.START)
 
-        hv = HoldemView(this).apply { game = this@HoldemActivity.game; labels = { i -> label(i) } }
+        hv = HoldemView(this).apply { cards3d = this@HoldemActivity.cards3d; game = this@HoldemActivity.game; labels = { i -> label(i) } }
         buildFelt()
         hv.onPlaced = { refresh() }
         hv.onIdle = { onCardsShown() }

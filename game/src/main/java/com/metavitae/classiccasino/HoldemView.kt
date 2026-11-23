@@ -203,10 +203,8 @@ class HoldemView(c: Context) : FeltView(c) {
         val f = if (dealMs == 0L) 1f else ((now - at).toFloat() / dealMs).coerceIn(0f, 1f)
         val e = easeOut.getInterpolation(f)
         val x = deckX(g) + (tx - deckX(g)) * e; val y = deckY(g) + (ty - deckY(g)) * e
-        cv.save(); cv.rotate((1f - e) * -16f, x, y)
-        val sc = 0.9f + 0.1f * e
-        if (faceUp && f > 0.4f) drawFace(cv, x, y, w * sc, h * sc, card, 1f) else drawBack(cv, x, y, w * sc, h * sc, 1f, 0f)
-        cv.restore()
+        val sc = 0.9f + 0.1f * e; val rot = (1f - e) * -16f
+        if (faceUp && f > 0.4f) drawFace(cv, x, y, w * sc, h * sc, card, 1f, rot) else drawBack(cv, x, y, w * sc, h * sc, 1f, rot)
     }
     private fun flyBack(cv: Canvas, g: Geo, now: Long, at: Long, tx: Float, ty: Float, w: Float, h: Float, rot: Float) {
         val f = if (dealMs == 0L) 1f else ((now - at).toFloat() / dealMs).coerceIn(0f, 1f)
