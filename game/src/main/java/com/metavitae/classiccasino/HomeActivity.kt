@@ -37,22 +37,23 @@ class HomeActivity : ComponentActivity() {
     private fun build() {
         root = FrameLayout(this).apply { background = Look.ambient() }
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16f), dp(18f), dp(16f), dp(20f)) }
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(col, FrameLayout.LayoutParams(-1, -1))
 
         // top: name (working name) and help
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         top.addView(Look.text(this, "Classic Casino", 28f, false, Look.GOLD).apply { typeface = Look.SERIF }, LinearLayout.LayoutParams(0, -2, 1f))
         top.addView(Look.button(this, "?", Look.Kind.GLASS, 18f) { Tutorial.show(this, root) {} }.apply { setPadding(0, 0, 0, 0) }, LinearLayout.LayoutParams(dp(48f), dp(48f)))
-        col.addView(top)
-        col.addView(Look.text(this, say("Kithe · bar games", "Kithe · juegos de bar"), 12f, false, Look.MUTED).apply { letterSpacing = 0.12f })
+        body.addView(top)
+        body.addView(Look.text(this, say("Kithe · bar games", "Kithe · juegos de bar"), 12f, false, Look.MUTED).apply { letterSpacing = 0.12f })
 
-        col.addView(label(say("GAME", "JUEGO")), LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(28f); bottomMargin = dp(8f) })
-        col.addView(Look.row(this, 10f,
+        body.addView(label(say("GAME", "JUEGO")), LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(20f); bottomMargin = dp(8f) })
+        body.addView(Look.row(this, 10f,
             tile("♠", "Blackjack", null, true),
             tile("♦", "Hold'em", null, true),
             tile("◎", say("Roulette", "Ruleta"), null, true)
         ))
-        col.addView(Look.row(this, 10f,
+        body.addView(Look.row(this, 10f,
             tile("♞", say("Chess", "Ajedrez"), null, true),
             tile("⚀", "Backgammon", null, false),
             tile("⁙", say("Domino", "Dominó"), null, false)
@@ -60,14 +61,14 @@ class HomeActivity : ComponentActivity() {
         paintTiles()
 
         // several phones at one table (founder, Nov 23): the host shows a QR code, friends scan it
-        col.addView(label(say("WITH FRIENDS · THEIR OWN PHONES", "CON AMIGOS · SUS PROPIOS TELÉFONOS")), LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(18f); bottomMargin = dp(8f) })
-        col.addView(Look.row(this, 10f,
+        body.addView(label(say("WITH FRIENDS · THEIR OWN PHONES", "CON AMIGOS · SUS PROPIOS TELÉFONOS")), LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(18f); bottomMargin = dp(8f) })
+        body.addView(Look.row(this, 10f,
             Look.button(this, Look.twoLine(say("Host a table", "Abrir una mesa"), say("shows a code", "muestra un código")), Look.Kind.TEAL, 15f) { withNearby { host() } },
             Look.button(this, Look.twoLine(say("Join a table", "Unirse a una mesa"), say("scan the code", "escanea el código")), Look.Kind.GLASS, 15f) { withNearby { startActivity(Intent(this, ScanActivity::class.java)) } }
         ))
         nameLine = link("") { askName() }.apply { textSize = 13f; gravity = Gravity.CENTER }
         paintName()
-        col.addView(nameLine, LinearLayout.LayoutParams(-1, -2))
+        body.addView(nameLine, LinearLayout.LayoutParams(-1, -2))
 
         val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = Look.glass(this@HomeActivity, 20f); setPadding(dp(10f), dp(10f), dp(10f), dp(10f)) }
         panel.addView(Look.row(this, 10f,
@@ -81,9 +82,11 @@ class HomeActivity : ComponentActivity() {
                 Toast.makeText(this, say("More looks later: Mexico, Canada, USA", "Más estilos después: México, Canadá, EE. UU."), Toast.LENGTH_SHORT).show()
             }
         ))
-        col.addView(panel, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16f) })
+        body.addView(panel, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16f) })
 
-        col.addView(View(this), LinearLayout.LayoutParams(-1, 0, 1f))
+        // everything above Play scrolls (six games and the friends row no longer fit every screen); Play stays in reach
+        col.addView(android.widget.ScrollView(this).apply { isVerticalScrollBarEnabled = false; isFillViewport = true; addView(body, android.widget.FrameLayout.LayoutParams(-1, -2)) },
+            LinearLayout.LayoutParams(-1, 0, 1f).apply { bottomMargin = dp(8f) })
         col.addView(Look.text(this, say("Fun points only. Never money.", "Solo puntos de diversión. Nunca dinero."), 12f, false, Look.MUTED).apply { gravity = Gravity.CENTER },
             LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10f) })
         col.addView(Look.button(this, say("Play", "Jugar"), Look.Kind.GOLD, 19f) { play() }.apply { minHeight = dp(60f) })
@@ -141,7 +144,9 @@ class HomeActivity : ComponentActivity() {
             if (soon != null) { setSpan(android.text.style.RelativeSizeSpan(0.75f), all.length - soon.length, all.length, 0); setSpan(android.text.style.ForegroundColorSpan(Look.MUTED), all.length - soon.length, all.length, 0) }
         }
         textSize = 14f; typeface = android.graphics.Typeface.DEFAULT_BOLD; setTextColor(if (sym == "♦") 0xFFE9A0AD.toInt() else Color.WHITE)
-        gravity = Gravity.CENTER; setPadding(dp(4f), dp(14f), dp(4f), dp(14f)); minHeight = dp(108f)
+        gravity = Gravity.CENTER; setPadding(dp(4f), dp(12f), dp(4f), dp(12f)); minHeight = dp(98f); maxLines = 2
+        // long names (Backgammon) shrink to fit on one line instead of breaking
+        setAutoSizeTextTypeUniformWithConfiguration(9, 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
         tag = on
         val index = tiles.size
         tiles.add(this)
