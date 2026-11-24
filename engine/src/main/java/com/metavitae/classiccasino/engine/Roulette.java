@@ -157,7 +157,7 @@ public final class Roulette {
     public List<String> record() { return record; }
     public int spins() { return spins; }
     public Random rng() { return rng; }
-    private void log(String s) { record.add("spin " + (spins + 1) + " · " + s); }
+    private void log(String s) { record.add("spin " + (spins + 1) + " · " + Words.you(s)); }
 
     /** Puts chips on a spot. False if it isn't a real spot, not a step of 10, or more than the seat has. */
     public boolean place(int seat, Spot spot, int amount) {

@@ -67,7 +67,7 @@ public class Holdem {
     public int minRaiseTo() { return currentBet + Math.max(lastRaise, BIG); }
     public int maxRaiseTo(int seat) { Player p = seats.get(seat); return p.street + p.stack; }
 
-    private void log(String s) { record.add("hand " + hand + " · " + s); }
+    private void log(String s) { record.add("hand " + hand + " · " + Words.you(s)); }
     private int draw() { return fixed != null ? fixed[next++] : deck[next++]; }
     private int nextSeat(int from, boolean needChips) {
         for (int k = 1; k <= seats.size(); k++) {
