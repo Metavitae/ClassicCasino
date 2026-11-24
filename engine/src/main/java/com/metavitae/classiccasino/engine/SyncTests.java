@@ -135,9 +135,34 @@ public class SyncTests {
         }
         check("domino: a whole hand on 3 phones with 25 % loss, same table everywhere", hd.game.phase() != Domino.Phase.PLAYING && ad.game.record().equals(hd.game.record()) && bd.game.record().equals(hd.game.record()), hd.game.record().get(hd.game.record().size() - 1));
 
+        // ---- hold'em: host + 1 friend + 2 house players, the house thinking on the host with its own dice
+        Net n6 = new Net(21, 0.25);
+        HoldemSync hh = new HoldemSync(), gh = new HoldemSync();
+        Sync HH = Sync.host(hh, n6.out(1), "holdem", "holdem|99", "sit|Host|1000|0");
+        Sync GH = Sync.guest(gh, n6.out(2), "Ana", "1000");
+        n6.phones.put(1L, HH); n6.phones.put(2L, GH); n6.settle();
+        HH.hostDo("bots"); HH.hostDo("hand"); n6.settle();
+        Random hr = new Random(2); int hands = 0, guard = 0;
+        while (hands < 8 && guard++ < 2000) {
+            Holdem g = hh.game;
+            if (g.street() == Holdem.Street.DONE) { hands++; HH.hostDo("hand"); n6.settle(); continue; }
+            int t = g.toAct();
+            if (hh.isHouse(t)) { HoldemBot.Choice c = HoldemBot.pick(g, 40, hr); if (!HH.hostDo("act|" + t + "|" + c.move + "|" + c.raiseTo)) HH.hostDo("act|" + t + "|" + (g.allowed().contains(Holdem.Move.CHECK) ? "CHECK" : "FOLD") + "|0"); }
+            else if (t == 0) HH.hostDo("act|0|" + easy(g) + "|0");
+            else { Holdem mineG = gh.game; if (mineG.toAct() == t) GH.guestDo("act|" + easy(mineG) + "|0"); }
+            n6.settle();
+        }
+        check("hold'em: 8 hands, host + friend + 2 house players, 25 % loss, same table on both phones", hands == 8 && gh.game.record().equals(hh.game.record()), hands + " hands · " + hh.game.record().size() + " lines");
+
         // ---- names cannot carry separators
         check("names are cleaned", Sync.clean("Ana|\nbet", 14).equals("Anabet"), Sync.clean("Ana|\nbet", 14));
         return results;
+    }
+
+    /** check if you can, else call, else all in (a short stack), else fold */
+    private static String easy(Holdem g) {
+        List<Holdem.Move> a = g.allowed();
+        return (a.contains(Holdem.Move.CHECK) ? Holdem.Move.CHECK : a.contains(Holdem.Move.CALL) ? Holdem.Move.CALL : a.contains(Holdem.Move.ALLIN) ? Holdem.Move.ALLIN : Holdem.Move.FOLD).name();
     }
 
     public static void main(String[] args) {

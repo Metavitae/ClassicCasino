@@ -22,6 +22,9 @@ class HoldemView(c: Context) : FeltView(c) {
     /** The phone players' names on the felt (seat -> label), set by the screen. */
     var labels: (Int) -> String = { "" }
     var onIdle: (() -> Unit)? = null
+    /** this phone's seat (several phones): it sits at the bottom, the others round the table in order */
+    var me = 0
+    private fun pos(i: Int): Int { val n = (game?.seats?.size ?: 4).coerceAtLeast(1); return (i - me + n) % n }
 
     private val dealMs = if (motion) 240L else 0L
     private val gapMs = if (motion) 190L else 90L
@@ -55,7 +58,7 @@ class HoldemView(c: Context) : FeltView(c) {
         for (k in 1..g.seats.size) { val i = (g.button() + k) % g.seats.size; if (g.seats[i].hole.size == 2) order.add(i) }
         for (r in 0..1) for (i in order) out.add("h$h:$i:$r")
         for (k in g.board.indices) out.add("b$h:$k")
-        if (g.street() == Holdem.Street.DONE && g.wentToShowdown()) for (i in order) if (i != 0 && g.seats[i].inHand()) out.add("s$h:$i")
+        if (g.street() == Holdem.Street.DONE && g.wentToShowdown()) for (i in order) if (i != me && g.seats[i].inHand()) out.add("s$h:$i")
         return out
     }
 
@@ -99,7 +102,7 @@ class HoldemView(c: Context) : FeltView(c) {
 
         // the deal button: a small gold disc beside whoever has it
         if (game.button() >= 0) {
-            val bi = game.button()
+            val bi = pos(game.button())
             val bx = seatX(bi, g) + (if (bi == 3) -1 else 1) * g.cw * (if (bi == 0) 1.45f else 0.95f)
             val by = seatY(bi, g) + (if (bi == 0) -g.ch * 0.3f else g.ch * 0.55f)
             p.color = 0xFFF0D394.toInt(); p.setShadowLayer(dp(2f), 0f, dp(1f), 0x99000000.toInt())
@@ -120,8 +123,9 @@ class HoldemView(c: Context) : FeltView(c) {
         if (i > 3) return
         val pl = game.seats[i]
         val h = game.hand()
-        val x = seatX(i, g); val y = seatY(i, g)
-        val guest = i == 0
+        val ps = pos(i)
+        val x = seatX(ps, g); val y = seatY(ps, g)
+        val guest = ps == 0
         val k = if (guest) 1.0f else 0.62f
         val cw = g.cw * k; val ch = g.ch * k
         val gap = cw * (if (guest) 0.62f else 0.5f)
@@ -151,17 +155,17 @@ class HoldemView(c: Context) : FeltView(c) {
         // name and last move (phone players), or the guest's best hand so far
         if (!guest) {
             val name = labels(i)
-            val ny = if (i == 2) y - ch / 2 - dp(14f) else y + ch / 2 + dp(14f)
+            val ny = if (ps == 2) y - ch / 2 - dp(14f) else y + ch / 2 + dp(14f)
             pillCentered(cv, x, ny, name, turn)
             val mv = moveText(pl.last)
             if (mv.isNotEmpty() && pl.hole.size == 2) {
                 tp.textSize = dp(11f); tp.typeface = Typeface.DEFAULT_BOLD; tp.alpha = 255
                 tp.color = if (pl.folded) Look.MUTED else Look.TEAL
-                val my = if (i == 2) y + ch / 2 + dp(13f) else ny + dp(20f)
+                val my = if (ps == 2) y + ch / 2 + dp(13f) else ny + dp(20f)
                 cv.drawText(mv, x, my, tp)
             }
-            if (game.street() == Holdem.Street.DONE && pl.won > 0) pillCentered(cv, x, if (i == 2) y + ch / 2 + dp(30f) else ny + dp(38f), "+${pl.won}", true)
-        } else if (pl.hole.size == 2 && !pl.folded && shown["h$h:0:1"] != null) {
+            if (game.street() == Holdem.Street.DONE && pl.won > 0) pillCentered(cv, x, if (ps == 2) y + ch / 2 + dp(30f) else ny + dp(38f), "+${pl.won}", true)
+        } else if (pl.hole.size == 2 && !pl.folded && shown["h$h:$me:1"] != null) {
             val seen = game.board.indices.count { shown["b$h:$it"] != null }
             if (seen >= 3) {
                 val cards = IntArray(2 + seen); cards[0] = pl.hole[0]; cards[1] = pl.hole[1]
@@ -172,7 +176,7 @@ class HoldemView(c: Context) : FeltView(c) {
         }
         // chips put in on this street, in front of the seat
         if (pl.street > 0 && game.street() != Holdem.Street.DONE) {
-            val (bx, by) = when (i) {
+            val (bx, by) = when (ps) {
                 0 -> (x - g.cw * 1.55f) to (y - g.ch * 0.1f)
                 1 -> (x + g.cw * 0.95f) to (y + g.ch * 0.15f)
                 3 -> (x - g.cw * 0.95f) to (y + g.ch * 0.15f)

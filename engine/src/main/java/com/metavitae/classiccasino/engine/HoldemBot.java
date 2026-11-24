@@ -46,11 +46,16 @@ public final class HoldemBot {
 
     public static Choice pick(Holdem g) { return pick(g, 220); }
 
-    public static Choice pick(Holdem g, int tries) {
+    /** several phones: the house's players think with their own dice, so the table's deck stays the same on every phone */
+    public static Choice pick(Holdem g, int tries, Random own) { return pickWith(g, tries, own); }
+
+    public static Choice pick(Holdem g, int tries) { return pickWith(g, tries, g.rng()); }
+
+    private static Choice pickWith(Holdem g, int tries, Random rngIn) {
         int seat = g.toAct();
         Holdem.Player p = g.seats.get(seat);
         List<Holdem.Move> ok = g.allowed();
-        Random rng = g.rng();
+        Random rng = rngIn;
         int opp = 0; for (Holdem.Player q : g.seats) if (q != p && q.inHand()) opp++;
         double eq = equity(p.hole, g.board, Math.max(1, opp), tries, rng);
         int call = g.toCall(seat);

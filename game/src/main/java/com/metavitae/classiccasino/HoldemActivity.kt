@@ -20,7 +20,7 @@ import com.metavitae.classiccasino.engine.Poker
  * Test door for CC: am start -n com.metavitae.classiccasino/.HoldemActivity --ei auto 5   (plays 5 hands for you)
  */
 class HoldemActivity : FeltActivity() {
-    private enum class Stage { PLACE, PLAY, RESULT }
+    private enum class Stage { WAIT, PLACE, PLAY, RESULT }
     private var stage = Stage.PLACE
 
     private lateinit var game: Holdem
@@ -37,7 +37,14 @@ class HoldemActivity : FeltActivity() {
     private var recordAt = 0
     private var startPoints = 0
     private var botPending = false
-
+    /** several phones (founder, Nov 23): null = alone with the house's three players */
+    private var link: TableLink? = null
+    private val hs = com.metavitae.classiccasino.engine.HoldemSync()
+    private var friends: Friends? = null
+    /** the house's players think with their own dice when friends play, so every phone keeps the same deck */
+    private val botRng = java.util.Random()
+    private val me get() = link?.sync?.seat()?.coerceAtLeast(0) ?: 0
+    private fun hasGame() = ::game.isInitialized
     private val names = listOf("Vera", "Rafa", "Nico", "Lola", "Teo", "Iris", "Bruno", "Sofía", "Max", "Inés")
     private var nextName = 3
 
@@ -51,27 +58,31 @@ class HoldemActivity : FeltActivity() {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        game = Holdem(System.nanoTime())
-        game.sit(say("You", "Tú"), true, HoldemBot.CAREFUL, Prefs.points(this))
-        game.sit(names[0], false, HoldemBot.CAREFUL, Holdem.START)
-        game.sit(names[1], false, HoldemBot.BOLD, Holdem.START)
-        game.sit(names[2], false, HoldemBot.BLUFFER, Holdem.START)
-
-        hv = HoldemView(this).apply { cards3d = this@HoldemActivity.cards3d; game = this@HoldemActivity.game; labels = { i -> label(i) } }
+        val join = intent.getStringExtra("join"); val hosting = intent.getBooleanExtra("host", false)
+        hv = HoldemView(this).apply { cards3d = this@HoldemActivity.cards3d; labels = { i -> label(i) } }
+        if (join == null && !hosting) {
+            game = Holdem(System.nanoTime())
+            game.sit(say("You", "Tú"), true, HoldemBot.CAREFUL, Prefs.points(this))
+            game.sit(names[0], false, HoldemBot.CAREFUL, Holdem.START)
+            game.sit(names[1], false, HoldemBot.BOLD, Holdem.START)
+            game.sit(names[2], false, HoldemBot.BLUFFER, Holdem.START)
+            hv.game = game
+        }
         buildFelt()
+        if (join != null || hosting) startLink(join)
         hv.onPlaced = { refresh() }
         hv.onIdle = { onCardsShown() }
         buildPanels()
         setContentView(root)
 
         decideAr(0, intent.getBooleanExtra("lite", false))
-        go(Stage.PLACE)
+        go(if (hasGame()) Stage.PLACE else Stage.WAIT)
         if (!Prefs.flag(this, "tut_holdem")) { Prefs.set(this, "tut_holdem", true); Tutorial.show(this, root, Tutorial.HOLDEM) {} }
         intent.getIntExtra("auto", 0).let { if (it > 0) { autoLeft = it; ui.postDelayed(autoTick, 1500) } }
     }
 
     private fun style(s: Int) = when (s) { HoldemBot.CAREFUL -> say("careful", "cuidadosa"); HoldemBot.BOLD -> say("bold", "atrevido"); else -> say("bluffer", "farolero") }
-    private fun label(i: Int): String { val p = game.seats[i]; return p.name + " · " + style(p.style) }
+    private fun label(i: Int): String { val p = game.seats[i]; return if (p.guest) p.name else p.name + " · " + style(p.style) }
 
     // ------------------------------------------------------------------ screen parts
     private fun buildPanels() {
@@ -93,7 +104,7 @@ class HoldemActivity : FeltActivity() {
         raiseRow = Look.row(this, 8f, minBtn, potBtn, allBtn)
         playPanel.addView(raiseRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10f) })
         foldBtn = Look.button(this, Look.twoLine(say("Fold", "Me retiro"), say("Me retiro", "Fold")), Look.Kind.TEAL, 17f) { move(Holdem.Move.FOLD, 0) }
-        callBtn = Look.button(this, "", Look.Kind.GOLD, 17f) { move(if (game.allowed().contains(Holdem.Move.CHECK)) Holdem.Move.CHECK else if (game.allowed().contains(Holdem.Move.CALL)) Holdem.Move.CALL else Holdem.Move.ALLIN, 0) }
+        callBtn = Look.button(this, "", Look.Kind.GOLD, 17f) { if (link?.host == true && !hs.dealt()) { dealFirst(); return@button }; move(if (game.allowed().contains(Holdem.Move.CHECK)) Holdem.Move.CHECK else if (game.allowed().contains(Holdem.Move.CALL)) Holdem.Move.CALL else Holdem.Move.ALLIN, 0) }
         playPanel.addView(Look.row(this, 10f, foldBtn, callBtn).apply {
             listOf(foldBtn, callBtn).forEach { it.minHeight = dp(64f) }
             (getChildAt(1).layoutParams as LinearLayout.LayoutParams).weight = 1.6f
@@ -103,7 +114,7 @@ class HoldemActivity : FeltActivity() {
 
     /** A pot-sized raise: call, then raise by the whole pot. */
     private fun potRaise(): Int {
-        val call = game.toCall(0)
+        val call = game.toCall(me)
         val to = game.currentBet() + ((game.pot() + call) / Holdem.STEP) * Holdem.STEP
         return maxOf(to, game.minRaiseTo())
     }
@@ -113,12 +124,19 @@ class HoldemActivity : FeltActivity() {
 
     private fun placed() {
         if (!placeOk()) return
-        startPoints = game.seats[0].stack
+        startPoints = game.seats[me].stack
+        if (link != null) { go(Stage.PLAY); hv.invalidate(); return }
         newHand()
     }
 
     private fun newHand() {
         resultCard?.let { root.removeView(it) }; resultCard = null
+        val l = link
+        if (l != null) {
+            if (game.seats[me].stack < Holdem.BIG) { l.sync.doMine("refill|$me", "refill"); Prefs.setPoints(this, Holdem.START) }
+            startPoints = maxOf(game.seats[me].stack, if (game.seats[me].stack < Holdem.BIG) Holdem.START else 0)
+            l.sync.doMine("hand", "hand"); go(Stage.PLAY); synced(); return
+        }
         // a phone player out of points leaves; someone new sits down with 1,000
         for (i in 1 until game.seats.size) {
             val p = game.seats[i]
@@ -147,13 +165,15 @@ class HoldemActivity : FeltActivity() {
     }
 
     private fun move(m: Holdem.Move, raiseTo: Int) {
-        if (stage != Stage.PLAY || hv.busy() || game.toAct() != 0) return
+        if (stage != Stage.PLAY || hv.busy() || game.toAct() != me) return
+        val l = link
+        if (l != null) { if (m in game.allowed() && l.sync.doMine("act|$me|$m|$raiseTo", "act|$m|$raiseTo")) { played(m); synced() }; return }
         if (!game.act(m, raiseTo)) return
         played(m)
         refresh(); hv.invalidate()
         afterMove()
     }
-    private fun raise(to: Int) { if (to >= game.maxRaiseTo(0)) move(Holdem.Move.ALLIN, 0) else move(Holdem.Move.RAISE, to) }
+    private fun raise(to: Int) { if (to >= game.maxRaiseTo(me)) move(Holdem.Move.ALLIN, 0) else move(Holdem.Move.RAISE, to) }
 
     private fun played(m: Holdem.Move) = when (m) {
         Holdem.Move.FOLD -> Sfx.card(Sfx.FOLD)
@@ -164,7 +184,8 @@ class HoldemActivity : FeltActivity() {
     /** After any move: the hand ended, or a phone player thinks and plays, or it is the guest's turn. */
     private fun afterMove() {
         if (game.street() == Holdem.Street.DONE) { if (!hv.busy()) ui.postDelayed({ showResult() }, 500); return }
-        if (game.toAct() != 0 && !botPending && !hv.busy()) {
+        val houseToAct = if (link == null) game.toAct() != 0 else link!!.host && hs.isHouse(game.toAct())
+        if (houseToAct && !botPending && !hv.busy()) {
             botPending = true
             ui.postDelayed({ botMove() }, 650L + (game.rng().nextInt(450)).toLong())
         }
@@ -172,8 +193,15 @@ class HoldemActivity : FeltActivity() {
 
     private fun botMove() {
         botPending = false
-        if (stage != Stage.PLAY || isFinishing || game.street() == Holdem.Street.DONE || game.toAct() == 0) { refresh(); return }
+        if (stage != Stage.PLAY || isFinishing || game.street() == Holdem.Street.DONE || game.toAct() == me) { refresh(); return }
         if (hv.busy()) { afterMove(); return }
+        val l = link
+        if (l != null) {
+            val t = game.toAct(); if (!l.host || !hs.isHouse(t)) return
+            val c = HoldemBot.pick(game, 220, botRng)
+            if (!l.sync.hostDo("act|$t|${c.move}|${c.raiseTo}")) l.sync.hostDo("act|$t|${if (game.allowed().contains(Holdem.Move.CHECK)) "CHECK" else "FOLD"}|0")
+            played(c.move); synced(); return
+        }
         val ch = HoldemBot.pick(game)
         if (!game.act(ch.move, ch.raiseTo)) game.act(if (game.allowed().contains(Holdem.Move.CHECK)) Holdem.Move.CHECK else Holdem.Move.FOLD, 0)
         played(ch.move)
@@ -191,18 +219,29 @@ class HoldemActivity : FeltActivity() {
     override fun refresh() {
         placePanel.visibility = if (stage == Stage.PLACE) View.VISIBLE else View.GONE
         playPanel.visibility = when (stage) { Stage.PLAY -> View.VISIBLE; Stage.RESULT -> View.INVISIBLE; else -> View.GONE }
+        if (stage == Stage.WAIT || !hasGame()) { hint.text = say("Joining the table…", "Entrando a la mesa…"); hint.visibility = View.VISIBLE; return }
+        if (stage == Stage.PLAY && link != null && game.hand() == 0) {
+            playPanel.visibility = View.VISIBLE; raiseRow.visibility = View.INVISIBLE; foldBtn.visibility = View.INVISIBLE
+            val l = link!!
+            callBtn.text = if (l.host) Look.twoLine(say("Deal", "Repartir"), say("${l.sync.guestSeats().size} friend(s) · the house fills the rest", "${l.sync.guestSeats().size} amigo(s) · la casa llena el resto")) else say("Waiting for the host to deal", "Esperando a que reparta el anfitrión")
+            callBtn.isEnabled = l.host; callBtn.alpha = if (l.host) 1f else .5f
+            hint.text = if (l.host) say("Friends scan your code (👥), then deal", "Tus amigos escanean tu código (👥) y luego repartes") else say("You're at the table", "Estás en la mesa")
+            hint.visibility = View.VISIBLE; return
+        }
+        raiseRow.visibility = View.VISIBLE; foldBtn.visibility = View.VISIBLE
         when (stage) {
+            Stage.WAIT -> {}
             Stage.PLACE -> hint.text = placeHint()
             Stage.PLAY -> {
-                val mine = game.toAct() == 0 && !hv.busy()
+                val mine = game.toAct() == me && !hv.busy() && link?.sync?.waiting() != true
                 val ok = if (mine) game.allowed() else emptyList()
                 hint.text = when {
                     game.street() == Holdem.Street.DONE -> ""
                     mine -> streetName()
-                    game.toAct() > 0 -> say("${game.seats[game.toAct()].name} is thinking…", "${game.seats[game.toAct()].name} está pensando…")
+                    game.toAct() >= 0 && game.toAct() != me -> say("${game.seats[game.toAct()].name} is thinking…", "${game.seats[game.toAct()].name} está pensando…")
                     else -> streetName()
                 }
-                val call = game.toCall(0)
+                val call = game.toCall(me)
                 callBtn.text = when {
                     Holdem.Move.CHECK in ok || (!mine && call <= 0) -> Look.twoLine(say("Check", "Paso"), say("Paso", "Check"))
                     Holdem.Move.CALL in ok || !mine -> Look.twoLine(say("Call $call", "Igualo $call"), say("Igualo", "Call"))
@@ -213,13 +252,69 @@ class HoldemActivity : FeltActivity() {
                 val pr = potRaise()
                 potBtn.text = Look.twoLine(say("Raise to $pr", "Subo a $pr"), say("the pot", "el bote"))
                 fun set(v: TextView, on: Boolean) { v.isEnabled = on; v.alpha = if (on) 1f else 0.35f }
-                set(minBtn, canRaise); set(potBtn, canRaise && pr < game.maxRaiseTo(0)); set(allBtn, Holdem.Move.ALLIN in ok)
+                set(minBtn, canRaise); set(potBtn, canRaise && pr < game.maxRaiseTo(me)); set(allBtn, Holdem.Move.ALLIN in ok)
                 set(foldBtn, Holdem.Move.FOLD in ok); set(callBtn, mine && (Holdem.Move.CHECK in ok || Holdem.Move.CALL in ok || Holdem.Move.ALLIN in ok))
             }
             Stage.RESULT -> hint.text = ""
         }
         hint.visibility = if (hint.text.isNullOrEmpty()) View.GONE else View.VISIBLE
     }
+
+    // ------------------------------------------------------------------ several phones
+    private fun startLink(join: String?) {
+        val name = Prefs.name(this)
+        val l = if (join == null) TableLink.host(this, "holdem", name) { out -> com.metavitae.classiccasino.engine.Sync.host(hs, out, "holdem", "holdem|${System.nanoTime()}", "sit|${com.metavitae.classiccasino.engine.Sync.clean(name, 14).ifEmpty { "Host" }}|${Prefs.points(this).coerceAtLeast(Holdem.BIG)}|0") }
+                else TableLink.guest(this, join, name) { out -> com.metavitae.classiccasino.engine.Sync.guest(hs, out, name, Prefs.points(this).toString()) }
+        if (l == null) { android.widget.Toast.makeText(this, say("That code is not a table", "Ese código no es una mesa"), android.widget.Toast.LENGTH_LONG).show(); finish(); return }
+        link = l
+        l.onChange = { synced() }
+        if (l.host) { game = hs.game!!; hv.game = game }
+        friends = Friends(this, root, l, "Hold'em")
+        l.start()
+        diary(listOf("table link: ${if (l.host) "hosting" else "joining"} hold'em"))
+        if (l.host) { friends?.show(); if (intent.getIntExtra("auto", 0) > 0) diary(listOf("TEST table code: ${l.qrText()}")) }
+        ui.postDelayed(watch, 1000)
+    }
+    /** host: the first deal fills the empty seats with the house's players */
+    private fun dealFirst() {
+        val l = link ?: return
+        if (!l.host || hs.dealt()) return
+        l.sync.hostDo("bots"); startPoints = game.seats[me].stack
+        if (l.sync.hostDo("hand")) Sfx.card(Sfx.SHUFFLE)
+        synced()
+    }
+    private var handSeen = 0
+    private fun synced() {
+        val l = link ?: return
+        if (l.sync.refused()) { android.widget.Toast.makeText(this, say("That table is full or already dealing", "Esa mesa está llena o ya reparte"), android.widget.Toast.LENGTH_LONG).show(); finish(); return }
+        if (!hasGame()) {
+            val g = hs.game ?: return
+            if (!l.sync.joined()) return
+            game = g; hv.game = g; hv.me = me; recordAt = 0
+            go(Stage.PLACE); return
+        }
+        hv.me = me
+        if (game.hand() != handSeen) {
+            handSeen = game.hand()
+            if (stage == Stage.RESULT) { resultCard?.let { root.removeView(it) }; resultCard = null; go(Stage.PLAY) }
+            startPoints = game.seats[me].stack + game.seats[me].total
+        }
+        friends?.refresh(); refresh(); hv.invalidate()
+        afterMove()
+    }
+    /** the host folds (or checks) for a friend whose phone went quiet, so the table never waits forever */
+    private val watch = object : Runnable { override fun run() {
+        val l = link ?: return
+        if (isFinishing) return
+        if (l.host && hasGame() && game.street() != Holdem.Street.DONE && game.hand() > 0) {
+            val t = game.toAct()
+            if (t >= 0 && t != me && !hs.isHouse(t) && l.sync.seatSilentMs(t, SystemClock.elapsedRealtime()) > 20_000 && !hv.busy()) {
+                l.sync.hostDo("act|$t|${if (game.allowed().contains(Holdem.Move.CHECK)) "CHECK" else "FOLD"}|0"); diary(listOf("table link: seat $t quiet, the host moved for them")); synced()
+            }
+        }
+        ui.postDelayed(this, 1000)
+    } }
+    override fun onDestroy() { link?.close(); link = null; super.onDestroy() }
 
     private fun streetName() = when (game.street()) {
         Holdem.Street.PREFLOP -> say("Your two cards", "Tus dos cartas")
@@ -233,7 +328,7 @@ class HoldemActivity : FeltActivity() {
         if (stage != Stage.PLAY) return
         if (hv.busy()) { ui.postDelayed({ showResult() }, 300); return }
         stage = Stage.RESULT; refresh()
-        val me = game.seats[0]
+        val me = game.seats[this.me]
         val net = me.stack - startPoints
         Prefs.setPoints(this, me.stack)
         diary(game.record().subList(recordAt, game.record().size)); recordAt = game.record().size
@@ -266,7 +361,7 @@ class HoldemActivity : FeltActivity() {
         }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(12f); bottomMargin = dp(16f) })
         val broke = me.stack < Holdem.BIG
         val next = if (broke) Look.button(this, say("Fresh 1,000 points", "1,000 puntos nuevos"), Look.Kind.GOLD) {
-            me.stack = 1000; Prefs.setPoints(this, 1000); newHand()
+            if (link == null) { me.stack = 1000; Prefs.setPoints(this, 1000) }; newHand()
         } else Look.button(this, say("Next hand", "Otra mano"), Look.Kind.GOLD) { newHand() }
         card.addView(Look.row(this, 10f, Look.button(this, say("Leave", "Salir"), Look.Kind.TEAL) { finish() }, next)
             .apply { (getChildAt(1).layoutParams as LinearLayout.LayoutParams).weight = 2f }, LinearLayout.LayoutParams(-1, -2))
@@ -285,8 +380,9 @@ class HoldemActivity : FeltActivity() {
 
     override fun onPause() {
         super.onPause()
+        if (!hasGame()) return
         // leaving in the middle of a hand gives back what you put in (fun points, nobody should lose them to a closed app)
-        val me = game.seats[0]
+        val me = game.seats[this.me]
         val held = if (game.street() != Holdem.Street.DONE && me.inHand()) me.total else 0
         Prefs.setPoints(this, me.stack + held)
         diary(game.record().subList(recordAt, game.record().size)); recordAt = game.record().size
@@ -300,13 +396,15 @@ class HoldemActivity : FeltActivity() {
             if (autoLeft <= 0 || isFinishing) return
             when (stage) {
                 Stage.PLACE -> if (hv.arMode && !hv.arPinned) { tapAsked = false; ar?.tapAt(hv.width / 2f, hv.height * 0.62f) } else placed()
-                Stage.PLAY -> if (!hv.busy() && game.toAct() == 0 && game.street() != Holdem.Street.DONE) {
-                    val ch = HoldemBot.pick(game)
+                Stage.WAIT -> {}
+                Stage.PLAY -> if (link?.host == true && game.hand() == 0) dealFirst()
+                else if (!hv.busy() && game.toAct() == me && game.street() != Holdem.Street.DONE) {
+                    val ch = if (link != null) HoldemBot.pick(game, 120, botRng) else HoldemBot.pick(game)
                     if (ch.move == Holdem.Move.RAISE) raise(ch.raiseTo) else move(ch.move, 0)
                 }
                 Stage.RESULT -> if (SystemClock.uptimeMillis() - resultAt > 1800) {
                     autoLeft--
-                    if (autoLeft > 0) { if (game.seats[0].stack < Holdem.BIG) { game.seats[0].stack = 1000 }; newHand() }
+                    if (autoLeft > 0 && link?.host != false) { if (link == null && game.seats[0].stack < Holdem.BIG) { game.seats[0].stack = 1000 }; newHand() }
                 }
             }
             ui.postDelayed(this, 700)
