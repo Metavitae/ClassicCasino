@@ -33,10 +33,16 @@ jobs:
       - name: Roulette rules checks (the engine's real code, on the computer)
         run: java -cp engine/build/main com.metavitae.classiccasino.engine.RouletteTests engine/build/roulette-record-sample.txt
 
+      - name: Table link checks (several phones at one table, on a pretend Wi-Fi that loses messages)
+        run: java -cp engine/build/main com.metavitae.classiccasino.engine.SyncTests
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.7"
+
+      - name: Table link checks (the lock and the peer table)
+        run: gradle :kithe-link:testDebugUnitTest --no-daemon
 
       - name: Build APK
         run: gradle :game:assembleDebug --no-daemon

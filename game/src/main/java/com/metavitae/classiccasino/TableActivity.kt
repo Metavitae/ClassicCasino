@@ -33,11 +33,18 @@ import com.metavitae.classiccasino.engine.Table
  * Test door for CC: am start -n com.metavitae.classiccasino/.TableActivity --ei auto 5   (plays 5 hands by the book)
  */
 class TableActivity : FeltActivity() {
-    private enum class Stage { PLACE, BET, PLAY, RESULT }
+    companion object { const val QUIET_MS = 20_000L }
+    private enum class Stage { WAIT, PLACE, BET, PLAY, RESULT }
     private var stage = Stage.PLACE
 
     private val rules = Rules()
     private lateinit var table: Table
+    /** several phones at this table (founder, Nov 23): null = solo */
+    private var link: TableLink? = null
+    private val bj = com.metavitae.classiccasino.engine.BlackjackSync(rules)
+    private var friends: Friends? = null
+    /** this phone's seat */
+    private val me get() = link?.sync?.seat()?.coerceAtLeast(0) ?: 0
     private lateinit var tv: TableView
     private lateinit var placePanel: LinearLayout
     private lateinit var betPanel: LinearLayout
@@ -63,13 +70,18 @@ class TableActivity : FeltActivity() {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        table = Table(rules, System.nanoTime(), "guest")
-        table.seats[0].points = Prefs.points(this)
-        table.bet(0, minOf(Prefs.lastBet(this), table.seats[0].points).let { (it / rules.betStep) * rules.betStep }.coerceAtLeast(0))
-        recordAt = table.record().size
-
-        tv = TableView(this).apply { cards3d = this@TableActivity.cards3d; table = this@TableActivity.table }
+        val join = intent.getStringExtra("join")
+        val hosting = intent.getBooleanExtra("host", false)
+        tv = TableView(this).apply { cards3d = this@TableActivity.cards3d }
+        if (join == null && !hosting) {
+            table = Table(rules, System.nanoTime(), "guest")
+            table.seats[0].points = Prefs.points(this)
+            table.bet(0, minOf(Prefs.lastBet(this), table.seats[0].points).let { (it / rules.betStep) * rules.betStep }.coerceAtLeast(0))
+            recordAt = table.record().size
+            tv.table = table
+        }
         buildFelt()
+        if (hosting || join != null) startLink(join)
         tv.onPlaced = { refresh() }
         tv.onIdle = { onCardsShown() }
 
@@ -77,7 +89,7 @@ class TableActivity : FeltActivity() {
         setContentView(root)
 
         decideAr(0, intent.getBooleanExtra("lite", false))
-        go(Stage.PLACE)
+        go(if (::table.isInitialized) Stage.PLACE else Stage.WAIT)
         intent.getIntExtra("auto", 0).let { if (it > 0) { autoLeft = it; ui.postDelayed(autoTick, 1500) } }
     }
 
@@ -110,12 +122,14 @@ class TableActivity : FeltActivity() {
         }
         betPanel.addView(chips)
         refill = Look.button(this, say("Fresh 1,000 points", "1,000 puntos nuevos"), Look.Kind.TEAL) {
-            table.seats[0].points = rules.startPoints; Prefs.setPoints(this, rules.startPoints); table.bet(0, 50); refresh()
+            val l = link
+            if (l != null) { l.sync.doMine("refill|$me", "refill"); Prefs.setPoints(this, rules.startPoints); synced() }
+            else { table.seats[0].points = rules.startPoints; Prefs.setPoints(this, rules.startPoints); table.bet(0, 50); refresh() }
         }
         betPanel.addView(refill, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8f) })
         dealBtn = Look.button(this, say("Deal", "Repartir"), Look.Kind.GOLD) { deal() }
         betPanel.addView(Look.row(this, 10f,
-            Look.button(this, say("Clear", "Borrar"), Look.Kind.GLASS) { table.bet(0, 0); refresh(); tv.invalidate() },
+            Look.button(this, say("Clear", "Borrar"), Look.Kind.GLASS) { bet(0); refresh(); tv.invalidate() },
             dealBtn
         ).apply { (getChildAt(1).layoutParams as LinearLayout.LayoutParams).weight = 2f })
         bottom.addView(betPanel)
@@ -140,9 +154,9 @@ class TableActivity : FeltActivity() {
         pressable()
         setOnClickListener {
             performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); Sfx.card(Sfx.CHIP)
-            val s = table.seats[0]
+            val s = table.seats[me]
             val want = minOf(s.bet + amount, rules.maxBet, (s.points / rules.betStep) * rules.betStep)
-            if (want < rules.minBet || !table.bet(0, want)) Toast.makeText(this@TableActivity, say("That bet is too big", "Esa apuesta es muy alta"), Toast.LENGTH_SHORT).show()
+            if (want < rules.minBet || !bet(want)) Toast.makeText(this@TableActivity, say("That bet is too big", "Esa apuesta es muy alta"), Toast.LENGTH_SHORT).show()
             refresh(); tv.invalidate()
         }
     }
@@ -152,20 +166,97 @@ class TableActivity : FeltActivity() {
 
     private fun placed() {
         if (!placeOk()) return
-        go(Stage.BET)
+        go(if (link == null || table.phase() == Table.Phase.BETTING) Stage.BET else Stage.PLAY)
+    }
+
+    /** my bet: straight into the table alone, through the host with friends */
+    private fun bet(amount: Int): Boolean {
+        val l = link ?: return table.bet(0, amount)
+        if (amount != 0 && (amount < rules.minBet || amount > table.seats[me].points)) return false
+        l.sync.doMine("bet|$me|$amount", "bet|$amount"); synced(); return true
     }
 
     private fun deal() {
-        if (table.seats[0].bet == 0) { Toast.makeText(this, say("Pick a bet first", "Primero elige tu apuesta"), Toast.LENGTH_SHORT).show(); return }
+        if (table.seats[me].bet == 0) { Toast.makeText(this, say("Pick a bet first", "Primero elige tu apuesta"), Toast.LENGTH_SHORT).show(); return }
+        Prefs.setLastBet(this, table.seats[me].bet)
+        val l = link
+        if (l != null) { l.sync.doMine("deal", "deal"); synced(); return }
         if (!table.deal()) return
-        Prefs.setLastBet(this, table.seats[0].bet)
         go(Stage.PLAY); tv.invalidate()
     }
 
     private fun act(a: Table.Action) {
-        if (tv.busy() || !table.act(a)) return
+        if (tv.busy()) return
+        val l = link
+        if (l != null) { if (table.currentSeatIndex() == me && a in table.allowed()) { l.sync.doMine("act|$me|$a", "act|$a"); synced() }; return }
+        if (!table.act(a)) return
         refresh(); tv.invalidate()
     }
+
+    // ------------------------------------------------------------------ several phones
+    private fun startLink(join: String?) {
+        val name = Prefs.name(this)
+        val l = if (join == null) TableLink.host(this, "blackjack", name) { out ->
+                com.metavitae.classiccasino.engine.Sync.host(bj, out, "blackjack",
+                    com.metavitae.classiccasino.engine.BlackjackSync.tableEvent(System.nanoTime()), "sit|${com.metavitae.classiccasino.engine.Sync.clean(name, 14).ifEmpty { "Host" }}|${Prefs.points(this)}|0")
+            }
+            else TableLink.guest(this, join, name) { out -> com.metavitae.classiccasino.engine.Sync.guest(bj, out, name, Prefs.points(this).toString()) }
+        if (l == null) { Toast.makeText(this, say("That code is not a table", "Ese código no es una mesa"), Toast.LENGTH_LONG).show(); finish(); return }
+        link = l
+        l.onChange = { synced() }
+        l.onNote = { n -> linkNotes.add(n); if (linkNotes.size > 40) diaryLink() }
+        tv.names = { i -> table.seats.getOrNull(i)?.name ?: "" }
+        if (l.host) { table = bj.table!!; tv.table = table; recordAt = table.record().size }
+        friends = Friends(this, root, l, "Blackjack")
+        // (Home asked for "Nearby devices" before opening the table, so two Android questions never meet here)
+        l.start(); diary(listOf("table link: ${if (l.host) "hosting" else "joining"} · ${l.linkWarnings().joinToString(" · ").ifEmpty { "ok" }}"))
+        if (l.host) { friends?.show(); if (intent.getIntExtra("auto", 0) > 0) diary(listOf("TEST table code: ${l.qrText()}")) }
+        ui.postDelayed(watch, 1000)
+    }
+    private val linkNotes = ArrayList<String>()
+    private fun diaryLink() { if (linkNotes.isNotEmpty()) { diary(linkNotes.map { "link · $it" }); linkNotes.clear() } }
+
+    /** something came over the link (or I did something through it): bring the screen up to the table */
+    private fun synced() {
+        val l = link ?: return
+        if (l.sync.refused()) {
+            diary(listOf("table link: refused (${l.sync.refusedWhy()})"))
+            Toast.makeText(this, if (l.sync.refusedWhy() == "full") say("That table is full", "Esa mesa está llena") else say("Lost step with the table", "Se perdió el paso con la mesa"), Toast.LENGTH_LONG).show()
+            finish(); return
+        }
+        if (!::table.isInitialized) {
+            val t = bj.table ?: return
+            if (!l.sync.joined()) return
+            table = t; tv.table = t; tv.seat = me; recordAt = 0
+            diary(listOf("table link: sat at seat $me"))
+            go(Stage.PLACE); return
+        }
+        tv.seat = me
+        when {
+            stage == Stage.RESULT && table.phase() != Table.Phase.DONE -> { resultCard?.let { root.removeView(it) }; resultCard = null; go(if (table.phase() == Table.Phase.PLAYING) Stage.PLAY else Stage.BET) }
+            stage == Stage.BET && table.phase() != Table.Phase.BETTING -> go(Stage.PLAY)
+            stage == Stage.PLAY && table.phase() == Table.Phase.BETTING -> go(Stage.BET)
+        }
+        friends?.refresh()
+        refresh(); tv.invalidate()
+    }
+
+    /** the host stands for a friend whose phone went quiet, and takes their bet off, so the table never waits forever */
+    private val watch = object : Runnable { override fun run() {
+        val l = link ?: return
+        if (isFinishing) return
+        if (l.host && ::table.isInitialized) {
+            val now = SystemClock.elapsedRealtime()
+            for (seat in l.sync.guestSeats().keys) {
+                if (l.sync.seatSilentMs(seat, now) < QUIET_MS) continue
+                if (table.phase() == Table.Phase.PLAYING && table.currentSeatIndex() == seat && !tv.busy()) { l.sync.hostDo("act|$seat|STAND"); diary(listOf("table link: seat $seat quiet, stood for them")); synced() }
+                else if (table.phase() == Table.Phase.BETTING && table.seats[seat].bet > 0) { l.sync.hostDo("bet|$seat|0"); synced() }
+            }
+        } else if (!l.host && l.sync.joined() && l.sync.hostSilentMs(SystemClock.elapsedRealtime()) > QUIET_MS) {
+            hint.text = say("Can't hear the host's phone…", "No se oye el teléfono del anfitrión…"); hint.visibility = View.VISIBLE
+        }
+        ui.postDelayed(this, 1000)
+    } }
 
     /** All the cards of the last move are on the table now. */
     private fun onCardsShown() {
@@ -176,8 +267,14 @@ class TableActivity : FeltActivity() {
         placePanel.visibility = if (stage == Stage.PLACE) View.VISIBLE else View.GONE
         betPanel.visibility = if (stage == Stage.BET) View.VISIBLE else View.GONE
         playPanel.visibility = when (stage) { Stage.PLAY -> View.VISIBLE; Stage.RESULT -> View.INVISIBLE; else -> View.GONE }
-        val s = table.seats[0]
+        if (stage == Stage.WAIT || !::table.isInitialized) {
+            hint.text = if (link?.host == false) say("Joining the table…", "Entrando a la mesa…") else ""
+            hint.visibility = if (hint.text.isNullOrEmpty()) View.GONE else View.VISIBLE
+            return
+        }
+        val s = table.seats[me]
         when (stage) {
+            Stage.WAIT -> {}
             Stage.PLACE -> hint.text = placeHint()
             Stage.BET -> {
                 hint.text = say("Pick your bet", "Elige tu apuesta")
@@ -186,11 +283,14 @@ class TableActivity : FeltActivity() {
                 val broke = s.points < rules.minBet
                 refill.visibility = if (broke) View.VISIBLE else View.GONE
                 dealBtn.alpha = if (s.bet > 0) 1f else 0.45f
+                if (link != null && table.phase() != Table.Phase.BETTING) hint.text = say("A hand is being played…", "Se está jugando una mano…")
             }
             Stage.PLAY -> {
                 val busy = tv.busy()
-                val ok = if (busy) emptyList() else table.allowed()
+                val mine = table.currentSeatIndex() == me
+                val ok = if (busy || !mine || link?.sync?.waiting() == true) emptyList() else table.allowed()
                 hint.text = if (s.hands.size > 1 && table.currentHand() != null) say("Hand ${s.hands.indexOf(table.currentHand()) + 1} of ${s.hands.size}", "Mano ${s.hands.indexOf(table.currentHand()) + 1} de ${s.hands.size}")
+                            else if (!mine && table.currentSeatIndex() >= 0) say("${table.seats[table.currentSeatIndex()].name} is playing", "Juega ${table.seats[table.currentSeatIndex()].name}")
                             else say("Get close to 21", "Acércate a 21")
                 fun set(v: TextView, a: Table.Action, keepRoom: Boolean) {
                     val on = a in ok
@@ -208,7 +308,7 @@ class TableActivity : FeltActivity() {
     private fun showResult() {
         if (stage != Stage.PLAY) return
         stage = Stage.RESULT; refresh()
-        val s = table.seats[0]
+        val s = table.seats[me]
         val bet = s.hands.sumOf { it.bet }
         val back = s.hands.sumOf { maxOf(0, it.returned) }
         val net = back - bet
@@ -218,11 +318,13 @@ class TableActivity : FeltActivity() {
             anyBj && net > 0 -> "Blackjack!"
             net > 0 -> say("You win", "Ganaste")
             net == 0 -> say("Push", "Empate")
+            s.hands.isEmpty() -> say("Round over", "Fin de la mano")
             allBust -> say("Over 21", "Te pasaste")
             else -> say("The house wins", "Gana la casa")
         }
         val house = table.house
         val detail = when {
+            s.hands.isEmpty() -> say("You sat this one out", "No jugaste esta")
             s.hands.size > 1 -> say("${s.hands.size} hands", "${s.hands.size} manos")
             house.blackjack() && !anyBj -> say("The house had blackjack", "La casa tenía blackjack")
             allBust -> say("You had ${s.hands[0].total()}", "Tenías ${s.hands[0].total()}")
@@ -262,6 +364,8 @@ class TableActivity : FeltActivity() {
 
     private fun nextHand() {
         resultCard?.let { root.removeView(it) }; resultCard = null
+        val l = link
+        if (l != null) { l.sync.doMine("next", "next"); go(Stage.BET); synced(); return }
         table.nextRound()
         go(Stage.BET); tv.invalidate()
     }
@@ -270,12 +374,16 @@ class TableActivity : FeltActivity() {
 
     override fun onPause() {
         super.onPause()
+        if (!::table.isInitialized) return
+        diaryLink()
         // leaving in the middle of a hand gives the bet back (fun points, nobody should lose them to a closed app)
-        val s = table.seats[0]
+        val s = table.seats[me]
         val held = if (table.phase() == Table.Phase.PLAYING) s.hands.sumOf { it.bet } else 0
         Prefs.setPoints(this, s.points + held)
         diary(table.record().subList(recordAt, table.record().size)); recordAt = table.record().size
     }
+
+    override fun onDestroy() { link?.close(); link = null; super.onDestroy() }
 
     // ------------------------------------------------------------------ test door: plays by the book
     private var autoLeft = 0
@@ -285,9 +393,15 @@ class TableActivity : FeltActivity() {
             if (autoLeft <= 0 || isFinishing) return
             when (stage) {
                 Stage.PLACE -> if (tv.arMode && !tv.arPinned) { tapAsked = false; ar?.tapAt(tv.width / 2f, tv.height * 0.62f) } else placed()
-                Stage.BET -> { if (table.seats[0].points < rules.minBet) refill.performClick(); if (table.seats[0].bet == 0) table.bet(0, 50); deal() }
-                Stage.PLAY -> if (!tv.busy() && table.phase() == Table.Phase.PLAYING) act(Strategy.pick(table))
-                Stage.RESULT -> if (SystemClock.uptimeMillis() - resultAt > 1800) { autoLeft--; if (autoLeft > 0) nextHand() }
+                Stage.WAIT -> {}
+                Stage.BET -> if (table.phase() == Table.Phase.BETTING) {
+                    if (table.seats[me].points < rules.minBet) refill.performClick()
+                    else if (table.seats[me].bet == 0) bet(50)
+                    else if (link == null || link?.host == true && table.seats.all { it.bet > 0 || link!!.sync.seatSilentMs(table.seats.indexOf(it), SystemClock.elapsedRealtime()) > QUIET_MS }) deal()
+                }
+                Stage.PLAY -> if (!tv.busy() && table.phase() == Table.Phase.PLAYING && table.currentSeatIndex() == me && link?.sync?.waiting() != true) act(Strategy.pick(table))
+                // a friend's phone plays on until the test ends; the host (or solo) counts the hands
+                Stage.RESULT -> if (link?.host != false && SystemClock.uptimeMillis() - resultAt > 1800) { autoLeft--; if (autoLeft > 0) nextHand() }
             }
             ui.postDelayed(this, 700)
         }

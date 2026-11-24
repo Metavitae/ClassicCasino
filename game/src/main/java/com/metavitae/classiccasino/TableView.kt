@@ -29,7 +29,10 @@ import kotlin.math.cos
  */
 class TableView(c: Context) : FeltView(c) {
     var table: Table? = null
-    val seat = 0
+    /** this phone's seat (0 alone or as the host; a friend's phone has its own) */
+    var seat = 0
+    /** names of the seats, for the other players' labels (several phones) */
+    var names: (Int) -> String = { "" }
     /** Called once each time the cards have all been shown (the buttons wait for it). */
     var onIdle: (() -> Unit)? = null
 
@@ -56,18 +59,17 @@ class TableView(c: Context) : FeltView(c) {
     // ------------------------------------------------------------------ which cards, in what order
     private fun steps(t: Table): List<Step> {
         val out = ArrayList<Step>()
-        if (t.round() == 0 || t.phase() == Table.Phase.BETTING) return out
-        val s = t.seats[seat]
+        if (t.round() == 0 || t.phase() == Table.Phase.BETTING || seat >= t.seats.size) return out
         val hc = t.house.cards
         val added = HashSet<String>()
         fun add(k: String) { if (added.add(k)) out.add(Step(k)) }
-        // the deal: guest, house, guest, house (face down)
-        if (s.hands.isNotEmpty() && s.hands[0].cards.isNotEmpty()) add(pk(0, 0, s.hands[0].cards[0]))
-        if (hc.isNotEmpty()) add(hk(0, hc[0]))
-        if (s.hands.isNotEmpty() && s.hands[0].cards.size > 1) add(pk(0, 1, s.hands[0].cards[1]))
-        if (hc.size > 1) add(hk(1, hc[1]))
-        // then every card the guest takes, hand by hand
-        s.hands.forEachIndexed { i, h -> h.cards.forEachIndexed { j, card -> add(pk(i, j, card)) } }
+        // the deal, as at a real table: every seat in turn, then the house; twice (the house's second face down)
+        for (pass in 0..1) {
+            t.seats.forEachIndexed { si, s -> if (s.hands.isNotEmpty() && s.hands[0].cards.size > pass) add(pk(si, 0, pass, s.hands[0].cards[pass])) }
+            if (hc.size > pass) add(hk(pass, hc[pass]))
+        }
+        // then every card each seat takes, seat by seat, hand by hand (the order they are played in)
+        t.seats.forEachIndexed { si, s -> s.hands.forEachIndexed { i, h -> h.cards.forEachIndexed { j, card -> add(pk(si, i, j, card)) } } }
         // then the house turns over its hidden card and draws
         if (t.phase() == Table.Phase.DONE) {
             add("flip")
@@ -75,7 +77,7 @@ class TableView(c: Context) : FeltView(c) {
         }
         return out
     }
-    private fun pk(hand: Int, i: Int, card: Int) = "p$hand:$i:$card"
+    private fun pk(seat: Int, hand: Int, i: Int, card: Int) = "p$seat:$hand:$i:$card"
     private fun hk(i: Int, card: Int) = "h$i:$card"
 
     override fun feltWords() = context.say("BLACKJACK PAYS 3 TO 2 · HOUSE STANDS ON 17", "BLACKJACK PAGA 3 A 2 · LA CASA SE PLANTA EN 17")
@@ -96,13 +98,16 @@ class TableView(c: Context) : FeltView(c) {
         val stillPending = all.any { it.key !in shown }
 
         drawShoe(cv, g)
+        if (seat >= t.seats.size) return
         val s = t.seats[seat]
         if (t.phase() == Table.Phase.BETTING) {
             if (s.bet > 0) drawChips(cv, g.cx, playerY(g) + g.ch * 0.15f, g.cw * 0.42f, s.bet)
         } else {
             drawHouse(cv, g, t, now)
+            drawOthers(cv, g, t, now)
             drawPlayer(cv, g, t, now)
         }
+        if (t.phase() == Table.Phase.BETTING) drawOtherBets(cv, g, t)
 
         val animating = now - lastShown < maxOf(dealMs, flipMs) + 40
         if (stillPending || animating) postInvalidateOnAnimation()
@@ -154,12 +159,12 @@ class TableView(c: Context) : FeltView(c) {
         val current = if (t.phase() == Table.Phase.PLAYING && t.currentSeatIndex() == seat) s.hands.indexOf(t.currentHand()) else -1
         s.hands.forEachIndexed { hi, h ->
             val hcx = g.cx + (hi - (hands - 1) / 2f) * slot
-            val n = h.cards.indices.count { shown[pk(hi, it, h.cards[it])] != null }
+            val n = h.cards.indices.count { shown[pk(seat, hi, it, h.cards[it])] != null }
             val left = hcx - (step * (n - 1)) / 2f
             val visible = Hand()
             var drawn = 0
             h.cards.forEachIndexed { i, card ->
-                val at = shown[pk(hi, i, card)] ?: return@forEachIndexed
+                val at = shown[pk(seat, hi, i, card)] ?: return@forEachIndexed
                 flyCard(cv, g, now, at, left + step * drawn, playerY(g), cw, ch, card, true)
                 visible.add(card); drawn++
             }
@@ -175,6 +180,40 @@ class TableView(c: Context) : FeltView(c) {
             val chipR = g.cw * 0.34f * k.coerceAtLeast(0.85f)
             if (hands == 1) drawChips(cv, left - cw / 2 - chipR * 1.5f, playerY(g) + ch * 0.22f, chipR, h.bet)
             else drawChips(cv, hcx, playerY(g) + ch / 2 + chipR * 0.7f, chipR * 0.8f, h.bet)
+        }
+    }
+
+    // ------------------------------------------------------------------ the other players (several phones)
+    private fun others(t: Table) = t.seats.indices.filter { it != seat }
+    private fun otherY(g: Geo) = g.cy - g.fh * 0.005f
+    private fun otherX(g: Geo, k: Int, n: Int) = g.cx + (k - (n - 1) / 2f) * (g.fw * 0.88f / n.coerceAtLeast(1))
+
+    /** each friend's cards, smaller, in a row between the house and you, with their name and total */
+    private fun drawOthers(cv: Canvas, g: Geo, t: Table, now: Long) {
+        val os = others(t); if (os.isEmpty()) return
+        val k = if (os.size > 2) 0.5f else 0.62f
+        val cw = g.cw * k; val ch = g.ch * k; val step = cw * 0.5f
+        os.forEachIndexed { slot, si ->
+            val s = t.seats[si]; val cx = otherX(g, slot, os.size)
+            val cards = ArrayList<Pair<Int, Long>>()
+            s.hands.forEachIndexed { hi, h -> h.cards.forEachIndexed { i, card -> shown[pk(si, hi, i, card)]?.let { cards.add(card to it) } } }
+            val left = cx - step * (cards.size - 1) / 2f
+            cards.forEachIndexed { i, (card, at) -> flyCard(cv, g, now, at, left + step * i, otherY(g), cw, ch, card, true) }
+            val playing = t.phase() == Table.Phase.PLAYING && t.currentSeatIndex() == si
+            val first = s.hands.firstOrNull()
+            val shownFirst = first?.let { h -> Hand().also { v -> h.cards.forEachIndexed { i, c -> if (shown[pk(si, 0, i, c)] != null) v.add(c) } } }
+            val tot = if (shownFirst != null && shownFirst.cards.isNotEmpty()) " " + totalText(shownFirst) + (if (s.hands.size > 1) " +${s.hands.size - 1}" else "") else ""
+            if (s.hands.isNotEmpty()) pillCentered(cv, cx, otherY(g) - ch / 2 - dp(13f), names(si) + tot, playing)
+        }
+    }
+
+    /** while betting: each friend's chips and name */
+    private fun drawOtherBets(cv: Canvas, g: Geo, t: Table) {
+        val os = others(t); if (os.isEmpty()) return
+        os.forEachIndexed { slot, si ->
+            val s = t.seats[si]; val cx = otherX(g, slot, os.size)
+            if (s.bet > 0) drawChips(cv, cx, otherY(g), g.cw * 0.28f, s.bet)
+            pillCentered(cv, cx, otherY(g) - g.cw * 0.5f, names(si) + if (s.bet > 0) " · ${s.bet}" else "", false)
         }
     }
 

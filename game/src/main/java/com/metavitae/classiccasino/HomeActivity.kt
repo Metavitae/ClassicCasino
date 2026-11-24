@@ -52,7 +52,22 @@ class HomeActivity : ComponentActivity() {
             tile("♦", "Hold'em", null, true),
             tile("◎", say("Roulette", "Ruleta"), null, true)
         ))
+        col.addView(Look.row(this, 10f,
+            tile("♞", say("Chess", "Ajedrez"), null, false),
+            tile("⚀", "Backgammon", null, false),
+            tile("⁙", say("Domino", "Dominó"), null, false)
+        ), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10f) })
         paintTiles()
+
+        // several phones at one table (founder, Nov 23): the host shows a QR code, friends scan it
+        col.addView(label(say("WITH FRIENDS · THEIR OWN PHONES", "CON AMIGOS · SUS PROPIOS TELÉFONOS")), LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(18f); bottomMargin = dp(8f) })
+        col.addView(Look.row(this, 10f,
+            Look.button(this, Look.twoLine(say("Host a table", "Abrir una mesa"), say("shows a code", "muestra un código")), Look.Kind.TEAL, 15f) { withNearby { host() } },
+            Look.button(this, Look.twoLine(say("Join a table", "Unirse a una mesa"), say("scan the code", "escanea el código")), Look.Kind.GLASS, 15f) { withNearby { startActivity(Intent(this, ScanActivity::class.java)) } }
+        ))
+        nameLine = link("") { askName() }.apply { textSize = 13f; gravity = Gravity.CENTER }
+        paintName()
+        col.addView(nameLine, LinearLayout.LayoutParams(-1, -2))
 
         val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = Look.glass(this@HomeActivity, 20f); setPadding(dp(10f), dp(10f), dp(10f), dp(10f)) }
         panel.addView(Look.row(this, 10f,
@@ -93,7 +108,31 @@ class HomeActivity : ComponentActivity() {
         t.background = Look.glass(this, 18f, if (sel) 0x40D9B46A else Look.GLASS, if (sel) Look.GOLD else Look.EDGE)
         t.alpha = if (on) 1f else 0.6f
     }
-    private fun play() = startActivity(Intent(this, when (picked()) { 1 -> HoldemActivity::class.java; 2 -> RouletteActivity::class.java; else -> TableActivity::class.java }))
+    private fun gameClass(i: Int): Class<*> = when (i) { 1 -> HoldemActivity::class.java; 2 -> RouletteActivity::class.java; else -> TableActivity::class.java }
+    private fun play() = startActivity(Intent(this, gameClass(picked())))
+
+    /** the picked game, as the host of a table for friends' phones */
+    private fun host() {
+        if (picked() != 0) { Toast.makeText(this, say("Friends' phones work in Blackjack first; the other games come next", "Los teléfonos de amigos funcionan primero en Blackjack; los otros juegos vienen después"), Toast.LENGTH_LONG).show(); return }
+        startActivity(Intent(this, gameClass(picked())).putExtra("host", true))
+    }
+
+    // Wi-Fi Direct needs Android's "Nearby devices" question; asked here, before the table opens (never two questions at once)
+    private var afterNearby: (() -> Unit)? = null
+    private val askNearby = registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> afterNearby?.invoke(); afterNearby = null }
+    private fun withNearby(then: () -> Unit) {
+        val perm = if (android.os.Build.VERSION.SDK_INT >= 33) Manifest.permission.NEARBY_WIFI_DEVICES else Manifest.permission.ACCESS_FINE_LOCATION
+        if (checkSelfPermission(perm) == android.content.pm.PackageManager.PERMISSION_GRANTED) then() else { afterNearby = then; askNearby.launch(perm) }
+    }
+
+    private lateinit var nameLine: TextView
+    private fun paintName() { nameLine.text = say("Your name at the table: ", "Tu nombre en la mesa: ") + Prefs.name(this) + "  ✎" }
+    private fun askName() {
+        val e = android.widget.EditText(this).apply { setText(Prefs.name(this@HomeActivity)); setSingleLine(); filters = arrayOf(android.text.InputFilter.LengthFilter(14)) }
+        android.app.AlertDialog.Builder(this).setTitle(say("Your name at the table", "Tu nombre en la mesa")).setView(e)
+            .setPositiveButton("OK") { _, _ -> val n = com.metavitae.classiccasino.engine.Sync.clean(e.text.toString(), 14); if (n.isNotEmpty()) Prefs.setName(this, n); paintName() }
+            .setNegativeButton(say("Cancel", "Cancelar"), null).show()
+    }
 
     private fun tile(sym: String, name: String, soon: String?, on: Boolean) = TextView(this).apply {
         val all = if (soon == null) "$sym\n$name" else "$sym\n$name\n$soon"

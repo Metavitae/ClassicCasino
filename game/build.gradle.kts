@@ -31,6 +31,9 @@ android {
 }
 
 dependencies {
+    implementation(project(":kithe-link"))
+    // QR codes: the host shows its table, a friend scans it (same library as Six Suns GP's watch link)
+    implementation("com.google.zxing:core:3.5.3")
     implementation("com.google.ar:core:1.44.0")
     implementation("androidx.activity:activity-ktx:1.9.0")
     implementation("androidx.camera:camera-core:1.3.4")

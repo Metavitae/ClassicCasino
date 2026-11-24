@@ -38,6 +38,13 @@ public class Table {
         note("table · seed " + seed + " · " + names.length + " seat(s) · " + rules.describe());
     }
 
+    /** A friend sits down at the table (from another phone). Their first round is the next one dealt. */
+    public Seat addSeat(String name, int points) {
+        Seat s = new Seat(name, points); seats.add(s);
+        note("table · " + name + " sits down with " + points + " points");
+        return s;
+    }
+
     public Phase phase() { return phase; }
     public int round() { return round; }
     public List<String> record() { return Collections.unmodifiableList(record); }

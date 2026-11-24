@@ -34,6 +34,9 @@ object Prefs {
     fun setPoints(c: Context, v: Int) = p(c).edit().putInt("points", v).apply()
     fun lastBet(c: Context) = p(c).getInt("bet", 50)
     fun setLastBet(c: Context, v: Int) = p(c).edit().putInt("bet", v).apply()
+    /** the name friends see at the table */
+    fun name(c: Context) = p(c).getString("name", null) ?: c.say("Player", "Jugador")
+    fun setName(c: Context, v: String) = p(c).edit().putString("name", v).apply()
     fun sound(c: Context) = p(c).getBoolean("sound", true)
     fun setSound(c: Context, v: Boolean) = p(c).edit().putBoolean("sound", v).apply()
 }

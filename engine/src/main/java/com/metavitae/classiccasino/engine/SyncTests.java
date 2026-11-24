@@ -1,0 +1,116 @@
+package com.metavitae.classiccasino.engine;
+
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+
+/**
+ * Several phones at one table, checked on the computer with a pretend Wi-Fi that loses messages and mixes their order.
+ * Run: java ...engine.SyncTests
+ */
+public class SyncTests {
+    private final List<Tests.Result> results = new ArrayList<>();
+    private void check(String name, boolean ok, String detail) { results.add(new Tests.Result(name, ok, detail)); }
+
+    /** A pretend Wi-Fi: each phone has an id; the host is phone 1 (a guest's "to 0" goes to it). */
+    static class Net {
+        final Random rnd; final double loss;
+        final Map<Long, Sync> phones = new HashMap<>();
+        final List<Object[]> air = new ArrayList<>();   // {from, to, bytes}
+        long now = 0;
+        Net(long seed, double loss) { rnd = new Random(seed); this.loss = loss; }
+        Sync.Out out(long me) { return (to, msg) -> { if (rnd.nextDouble() >= loss) air.add(new Object[]{me, to == 0 ? 1L : to, msg}); }; }
+        /** delivers what is in the air, in a shuffled order */
+        void step() {
+            now += 300;
+            List<Object[]> batch = new ArrayList<>(air); air.clear();
+            java.util.Collections.shuffle(batch, rnd);
+            for (Object[] m : batch) { Sync s = phones.get((Long) m[1]); if (s != null) s.onMessage((Long) m[0], (byte[]) m[2], now); }
+            for (Sync s : phones.values()) s.tick(now);
+        }
+        void settle() { for (int i = 0; i < 60; i++) step(); }
+    }
+
+    private static boolean same(BlackjackSync a, BlackjackSync b) {
+        if (a.table == null || b.table == null) return false;
+        if (!a.table.record().equals(b.table.record())) return false;
+        for (int i = 0; i < a.table.seats.size(); i++) if (a.table.seats.get(i).points != b.table.seats.get(i).points) return false;
+        return true;
+    }
+
+    public List<Tests.Result> run() {
+        Rules rules = new Rules();
+        // ---- 3 phones, 25 % of messages lost, 40 rounds played by the book
+        Net net = new Net(7, 0.25);
+        BlackjackSync hg = new BlackjackSync(rules), ag = new BlackjackSync(rules), bg = new BlackjackSync(rules);
+        Sync host = Sync.host(hg, net.out(1), "blackjack", BlackjackSync.tableEvent(42), "sit|Host|1000|0");
+        Sync ana = Sync.guest(ag, net.out(2), "Ana", "1000");
+        Sync beto = Sync.guest(bg, net.out(3), "Beto", "800");
+        net.phones.put(1L, host); net.phones.put(2L, ana); net.phones.put(3L, beto);
+        net.settle();
+        check("both friends get a seat", ana.seat() == 1 && beto.seat() == 2 || ana.seat() == 2 && beto.seat() == 1, "ana " + ana.seat() + " beto " + beto.seat());
+        check("all three phones see three seats", hg.table.seats.size() == 3 && ag.table != null && ag.table.seats.size() == 3 && bg.table.seats.size() == 3, "");
+
+        int rounds = 0, stuck = 0;
+        Map<Sync, BlackjackSync> gameOf = new HashMap<>(); gameOf.put(host, hg); gameOf.put(ana, ag); gameOf.put(beto, bg);
+        for (int r = 0; r < 40 && stuck < 400; r++) {
+            for (Sync s : new Sync[]{host, ana, beto}) { int seat = s.seat(); Table t = gameOf.get(s).table;
+                if (t.seats.get(seat).points < rules.minBet) { s.doMine("refill|0", "refill"); net.settle(); }
+                s.doMine("bet|0|50", "bet|50"); net.settle(); }
+            host.hostDo("deal"); net.settle();
+            while (hg.table.phase() == Table.Phase.PLAYING && stuck < 400) {
+                int seat = hg.table.currentSeatIndex();
+                Sync who = seat == 0 ? host : (seat == ana.seat() ? ana : beto);
+                Table.Action a = Strategy.pick(gameOf.get(who).table);
+                if (gameOf.get(who).table.currentSeatIndex() != seat) { net.step(); stuck++; continue; }
+                who.doMine("act|0|" + a, "act|" + a); net.settle(); stuck++;
+            }
+            if (hg.table.phase() == Table.Phase.DONE) { rounds++; host.hostDo("next"); net.settle(); }
+        }
+        check("40 rounds played across 3 phones with 25 % loss", rounds == 40, rounds + " rounds");
+        check("every phone has the same cards and points as the host", same(hg, ag) && same(hg, bg), hg.table.record().size() + " lines");
+
+        // ---- a friend cannot move for someone else, or out of turn
+        Net n2 = new Net(3, 0);
+        BlackjackSync h2 = new BlackjackSync(rules), g2 = new BlackjackSync(rules);
+        Sync H = Sync.host(h2, n2.out(1), "blackjack", BlackjackSync.tableEvent(5), "sit|Host|1000|0");
+        Sync G = Sync.guest(g2, n2.out(2), "Cheat", "1000");
+        n2.phones.put(1L, H); n2.phones.put(2L, G); n2.settle();
+        H.hostDo("bet|0|50"); G.guestDo("bet|50"); n2.settle(); H.hostDo("deal"); n2.settle();
+        int before = h2.table.record().size();
+        // hand-made messages, as a hacked app could send them
+        H.onMessage(2, "A\n99\nact|0|STAND".getBytes(StandardCharsets.UTF_8), n2.now);    // tries to stand for the host's seat
+        H.onMessage(2, "A\n100\nbet|1|999999".getBytes(StandardCharsets.UTF_8), n2.now);  // a move that is not one
+        H.onMessage(2, "E\n0\n0\ntable|1".getBytes(StandardCharsets.UTF_8), n2.now);       // pretends to be the host
+        H.onMessage(9, "A\n1\nact|HIT".getBytes(StandardCharsets.UTF_8), n2.now);          // a phone with no seat
+        H.onMessage(2, new byte[]{(byte) 0xFF, 0, 10, 10}, n2.now);                         // junk
+        H.onMessage(2, new byte[5000], n2.now);                                             // too big
+        boolean hostTurn = h2.table.currentSeatIndex() == 0;
+        check("hand-made moves for another seat, junk and strangers are all dropped", h2.table.record().size() == before, (h2.table.record().size() - before) + " new lines, host's turn " + hostTurn);
+
+        // ---- the table is full at 5 friends
+        Net n3 = new Net(4, 0);
+        BlackjackSync h3 = new BlackjackSync(rules);
+        Sync H3 = Sync.host(h3, n3.out(1), "blackjack", BlackjackSync.tableEvent(9), "sit|Host|1000|0"); n3.phones.put(1L, H3);
+        List<Sync> gs = new ArrayList<>();
+        for (int i = 0; i < 7; i++) { Sync g = Sync.guest(new BlackjackSync(rules), n3.out(10 + i), "P" + i, "1000"); gs.add(g); n3.phones.put(10L + i, g); }
+        n3.settle();
+        int seated = 0, refused = 0; for (Sync g : gs) { if (g.joined()) seated++; if (g.refused()) refused++; }
+        check("five friends sit, the others are told the table is full", seated == 5 && refused == 2, seated + " seated, " + refused + " refused");
+
+        // ---- names cannot carry separators
+        check("names are cleaned", Sync.clean("Ana|\nbet", 14).equals("Anabet"), Sync.clean("Ana|\nbet", 14));
+        return results;
+    }
+
+    public static void main(String[] args) {
+        List<Tests.Result> res = new SyncTests().run();
+        int ok = 0;
+        for (Tests.Result r : res) { System.out.println((r.ok ? "PASS " : "FAIL ") + r.name + (r.detail.isEmpty() ? "" : "  [" + r.detail + "]")); if (r.ok) ok++; }
+        System.out.println(ok + " of " + res.size() + " table-link checks pass");
+        if (ok != res.size()) System.exit(1);
+    }
+}

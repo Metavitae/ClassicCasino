@@ -24,6 +24,8 @@
         <activity android:name=".RouletteActivity" android:exported="true" android:screenOrientation="portrait" />
         <!-- the Kithe opening: plays at every open of the app, a tap skips it -->
         <activity android:name=".IntroActivity" android:exported="true" android:screenOrientation="portrait" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" />
+        <!-- joining a friend's table: reads the host's QR code -->
+        <activity android:name=".ScanActivity" android:exported="false" android:screenOrientation="portrait" />
         <activity android:name=".LabActivity" android:exported="false" android:screenOrientation="portrait" />
     </application>
 </manifest>
