@@ -100,6 +100,7 @@ class ScanActivity : ComponentActivity() {
         fun gameActivity(game: String): Class<*> = when (game) {
             "holdem" -> HoldemActivity::class.java
             "roulette" -> RouletteActivity::class.java
+            "chess" -> ChessActivity::class.java
             else -> TableActivity::class.java
         }
     }

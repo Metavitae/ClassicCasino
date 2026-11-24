@@ -101,6 +101,20 @@ public class SyncTests {
         int seated = 0, refused = 0; for (Sync g : gs) { if (g.joined()) seated++; if (g.refused()) refused++; }
         check("five friends sit, the others are told the table is full", seated == 5 && refused == 2, seated + " seated, " + refused + " refused");
 
+        // ---- chess on two phones: moves arrive in order, a friend can only move its own colour
+        Net n4 = new Net(8, 0.3);
+        ChessSync hc = new ChessSync(), gc = new ChessSync();
+        Sync HC = Sync.host(hc, n4.out(1), "chess", "chess"); Sync GC = Sync.guest(gc, n4.out(2), "Ana", "0");
+        n4.phones.put(1L, HC); n4.phones.put(2L, GC); n4.settle();
+        GC.guestDo("move|e2e4"); n4.settle();                     // White is the host's: refused
+        boolean refusedWrongColour = hc.game.played().isEmpty();
+        String[] opening = {"e2e4", "e7e5", "g1f3", "b8c6", "f1b5", "a7a6"};
+        for (int i = 0; i < opening.length; i++) { if (i % 2 == 0) HC.hostDo("move|0|" + opening[i]); else GC.guestDo("move|" + opening[i]); n4.settle(); }
+        check("chess: a friend cannot move the host's pieces", refusedWrongColour, "");
+        check("chess: both phones have the same game after 6 moves with 30 % loss", gc.game != null && hc.game.record().equals(gc.game.record()) && hc.game.played().size() == 6, hc.game.record().toString());
+        HC.hostDo("resign|0"); n4.settle(); GC.guestDo("new"); n4.settle();
+        check("chess: a new game swaps colours on both phones", hc.whiteSeat == 1 && gc.whiteSeat == 1 && gc.games == 2, "white seat " + hc.whiteSeat);
+
         // ---- names cannot carry separators
         check("names are cleaned", Sync.clean("Ana|\nbet", 14).equals("Anabet"), Sync.clean("Ana|\nbet", 14));
         return results;

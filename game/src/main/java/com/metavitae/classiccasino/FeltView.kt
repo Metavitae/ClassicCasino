@@ -93,6 +93,15 @@ abstract class FeltView(c: Context) : View(c) {
             postInvalidateDelayed(250)
         }
     }
+    /** felt layout -> screen, the way the 3D is seen right now (Google AR's corners, or the fixed tilt), for the board games */
+    protected fun warpFor(g: Geo): android.graphics.Matrix {
+        val lostAr = arMode && (arQuad == null || !arPinned)
+        val q = if (!lostAr && arMode) arQuad!! else com.metavitae.classiccasino.gl.LiteCam.quad(width, height, g.cy / height.coerceAtLeast(1))
+        val src = floatArrayOf(g.cx - g.fw / 2, g.cy - g.fh / 2, g.cx + g.fw / 2, g.cy - g.fh / 2, g.cx + g.fw / 2, g.cy + g.fh / 2, g.cx - g.fw / 2, g.cy + g.fh / 2)
+        return android.graphics.Matrix().apply { setPolyToPoly(src, 0, q, 0, 4) }
+    }
+    protected fun tableLost() = arMode && (arQuad == null || !arPinned)
+
     private fun recCard(x: Float, y: Float, w: Float, h: Float, card: Int, faceUp: Boolean, sx: Float, rot: Float) {
         rec?.add(com.metavitae.classiccasino.gl.Cards3D.Item(false, (x - recX) * recScale, (y - recY) * recScale, w * recScale, h * recScale, card, faceUp, sx, rot, 0))
     }
