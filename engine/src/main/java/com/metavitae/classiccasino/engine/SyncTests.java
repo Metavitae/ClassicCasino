@@ -115,6 +115,26 @@ public class SyncTests {
         HC.hostDo("resign|0"); n4.settle(); GC.guestDo("new"); n4.settle();
         check("chess: a new game swaps colours on both phones", hc.whiteSeat == 1 && gc.whiteSeat == 1 && gc.games == 2, "white seat " + hc.whiteSeat);
 
+        // ---- domino on three phones: everyone holds the same tiles, each plays only on their turn
+        Net n5 = new Net(12, 0.25);
+        DominoSync hd = new DominoSync(), ad = new DominoSync(), bd = new DominoSync();
+        Sync HD = Sync.host(hd, n5.out(1), "domino", "domino", "sit|Host|0|0");
+        Sync AD = Sync.guest(ad, n5.out(2), "Ana", "0"), BD = Sync.guest(bd, n5.out(3), "Beto", "0");
+        n5.phones.put(1L, HD); n5.phones.put(2L, AD); n5.phones.put(3L, BD); n5.settle();
+        HD.hostDo("start|77"); n5.settle();
+        Random dr = new Random(5); int turnsD = 0;
+        Sync[] bySeat = new Sync[3]; bySeat[0] = HD; bySeat[AD.seat()] = AD; bySeat[BD.seat()] = BD;
+        DominoSync[] gameBySeat = new DominoSync[3]; gameBySeat[0] = hd; gameBySeat[AD.seat()] = ad; gameBySeat[BD.seat()] = bd;
+        while (hd.game.phase() == Domino.Phase.PLAYING && turnsD++ < 200) {
+            int t = hd.game.turn(); Domino mine = gameBySeat[t].game;
+            int[] m = DominoBot.pick(mine, DominoBot.Level.SHARP, dr);
+            String hostEv, guestMv;
+            if (m != null) { hostEv = "play|0|" + m[0] + "|" + (m[1] == 1 ? "L" : "R"); guestMv = "play|" + m[0] + "|" + (m[1] == 1 ? "L" : "R"); }
+            else if (mine.mustDraw()) { hostEv = "draw|0"; guestMv = "draw"; } else { hostEv = "pass|0"; guestMv = "pass"; }
+            bySeat[t].doMine(hostEv, guestMv); n5.settle();
+        }
+        check("domino: a whole hand on 3 phones with 25 % loss, same table everywhere", hd.game.phase() != Domino.Phase.PLAYING && ad.game.record().equals(hd.game.record()) && bd.game.record().equals(hd.game.record()), hd.game.record().get(hd.game.record().size() - 1));
+
         // ---- names cannot carry separators
         check("names are cleaned", Sync.clean("Ana|\nbet", 14).equals("Anabet"), Sync.clean("Ana|\nbet", 14));
         return results;
