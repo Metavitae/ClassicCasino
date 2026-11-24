@@ -55,7 +55,7 @@ class HomeActivity : ComponentActivity() {
         ))
         body.addView(Look.row(this, 10f,
             tile("♞", say("Chess", "Ajedrez"), null, true),
-            tile("⚀", "Backgammon", null, false),
+            tile("⚀", "Backgammon", null, true),
             tile("⁙", say("Domino", "Dominó"), null, false)
         ), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10f) })
         paintTiles()
@@ -111,12 +111,12 @@ class HomeActivity : ComponentActivity() {
         t.background = Look.glass(this, 18f, if (sel) 0x40D9B46A else Look.GLASS, if (sel) Look.GOLD else Look.EDGE)
         t.alpha = if (on) 1f else 0.6f
     }
-    private fun gameClass(i: Int): Class<*> = when (i) { 1 -> HoldemActivity::class.java; 2 -> RouletteActivity::class.java; 3 -> ChessActivity::class.java; else -> TableActivity::class.java }
+    private fun gameClass(i: Int): Class<*> = when (i) { 1 -> HoldemActivity::class.java; 2 -> RouletteActivity::class.java; 3 -> ChessActivity::class.java; 4 -> BackgammonActivity::class.java; else -> TableActivity::class.java }
     private fun play() = startActivity(Intent(this, gameClass(picked())))
 
     /** the picked game, as the host of a table for friends' phones */
     private fun host() {
-        if (picked() !in listOf(0, 3)) { Toast.makeText(this, say("Friends' phones work in Blackjack and Chess first; the other games come next", "Los teléfonos de amigos funcionan primero en Blackjack y Ajedrez; los otros juegos vienen después"), Toast.LENGTH_LONG).show(); return }
+        if (picked() !in listOf(0, 3, 4)) { Toast.makeText(this, say("Friends' phones work in Blackjack, Chess and Backgammon first; the other games come next", "Los teléfonos de amigos funcionan primero en Blackjack, Ajedrez y Backgammon; los otros juegos vienen después"), Toast.LENGTH_LONG).show(); return }
         startActivity(Intent(this, gameClass(picked())).putExtra("host", true))
     }
 

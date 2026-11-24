@@ -101,6 +101,7 @@ class ScanActivity : ComponentActivity() {
             "holdem" -> HoldemActivity::class.java
             "roulette" -> RouletteActivity::class.java
             "chess" -> ChessActivity::class.java
+            "backgammon" -> BackgammonActivity::class.java
             else -> TableActivity::class.java
         }
     }

@@ -24,6 +24,8 @@
         <activity android:name=".RouletteActivity" android:exported="true" android:screenOrientation="portrait" />
         <!-- exported so CC can test over adb: am start -n com.metavitae.classiccasino/.ChessActivity -\-ei auto 1 -->
         <activity android:name=".ChessActivity" android:exported="true" android:screenOrientation="portrait" />
+        <!-- exported so CC can test over adb: am start -n com.metavitae.classiccasino/.BackgammonActivity -\-ei auto 1 -->
+        <activity android:name=".BackgammonActivity" android:exported="true" android:screenOrientation="portrait" />
         <!-- the Kithe opening: plays at every open of the app, a tap skips it -->
         <activity android:name=".IntroActivity" android:exported="true" android:screenOrientation="portrait" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" />
         <!-- joining a friend's table: reads the host's QR code -->
