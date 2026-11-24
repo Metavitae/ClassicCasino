@@ -24,6 +24,9 @@ class Domino3D : Board3D() {
 
     @Volatile var tiles: List<Tile> = emptyList()
     @Volatile var ends: List<End> = emptyList()
+    /** your standing tiles, for taps (DominoView fills it with the tiles) */
+    @Volatile var handPicks: List<Pick> = emptyList()
+    override fun picks() = handPicks
 
     companion object {
         const val TW = 0.046f; const val TD = 0.023f; const val TT = 0.009f
@@ -105,7 +108,7 @@ class Domino3D : Board3D() {
         return bmp
     }
     private fun pips(c: Canvas, p: Paint, x0: Float, y0: Float, n: Int) {
-        val cx = x0 + CW / 4f; val cy = y0 + CHT / 2f; val o = CHT * .27f; val r = CHT * .085f
+        val cx = x0 + CW / 4f; val cy = y0 + CHT / 2f; val o = CHT * .26f; val r = CHT * .105f
         val pts = when (n) {
             0 -> emptyList(); 1 -> listOf(0f to 0f); 2 -> listOf(-o to -o, o to o); 3 -> listOf(-o to -o, 0f to 0f, o to o)
             4 -> listOf(-o to -o, o to -o, -o to o, o to o); 5 -> listOf(-o to -o, o to -o, 0f to 0f, -o to o, o to o)

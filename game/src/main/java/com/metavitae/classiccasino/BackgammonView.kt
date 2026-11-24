@@ -108,8 +108,8 @@ class BackgammonView(c: Context, val board3d: Backgammon3D) : BoardView(c, board
             val re = easeOut.getInterpolation(rt)
             values.forEachIndexed { i, v ->
                 val used = !left.remove(v)
-                val bx = (if (rollerMine) 1 else -1) * (.125f + (i - (values.size - 1) / 2f) * .028f)
-                val bz = (if (i % 2 == 0) -.012f else .012f)
+                val bx = (if (rollerMine) 1 else -1) * (.13f + (i - (values.size - 1) / 2f) * .042f)
+                val bz = (if (i % 2 == 0) -.008f else .008f)
                 val sx = bx + (if (rollerMine) 1 else -1) * .10f * (1f - re)
                 val lift = .035f * kotlin.math.abs(sin(re * PI * 2.5).toFloat()) * (1f - re)
                 val tumble = (1f - re) * 720f
@@ -136,5 +136,41 @@ class BackgammonView(c: Context, val board3d: Backgammon3D) : BoardView(c, board
         if (nearName.isNotEmpty()) pillCentered(cv, g.cx, g.cy + half + dp(14f), "$nearName · ${gm.pips(me)}", my)
         if (score.isNotEmpty()) pillCentered(cv, g.cx - g.fw * .36f, g.cy + half + dp(14f), score, false)
         banner?.let { pillCentered(cv, g.cx, g.cy, it, true) }
+    }
+
+    // ------------------------------------------------------------------ the tray: the dice, big, always readable
+    override fun drawTray(cv: Canvas, bottom: Float, now: Long) {
+        val g = game ?: return
+        if (g.phase() != Backgammon.Phase.MOVE || g.die1() <= 0) return
+        val values = if (g.die1() == g.die2()) listOf(g.die1(), g.die1(), g.die1(), g.die1()) else listOf(g.die1(), g.die2())
+        val left = ArrayList(g.diceLeft())
+        val sz = dp(46f); val gap = dp(10f)
+        val rowW = values.size * sz + (values.size - 1) * gap
+        val whose = if (g.turn() == me) nearName else farName
+        tp.textSize = dp(13f); tp.typeface = android.graphics.Typeface.DEFAULT_BOLD
+        val label = whose.ifEmpty { context.say("Dice", "Dados") }
+        val labelW = tp.measureText(label) + dp(14f)
+        val panelW = rowW + labelW + dp(28f); val top = bottom - sz - dp(16f)
+        val panel = android.graphics.RectF((width - panelW) / 2, top, (width + panelW) / 2, bottom)
+        p.style = android.graphics.Paint.Style.FILL; p.color = 0xB30B0E17.toInt(); cv.drawRoundRect(panel, dp(16f), dp(16f), p)
+        p.style = android.graphics.Paint.Style.STROKE; p.strokeWidth = dp(1f); p.color = Look.EDGE; cv.drawRoundRect(panel, dp(16f), dp(16f), p)
+        tp.color = if (g.turn() == me) Look.GOLD else android.graphics.Color.WHITE; tp.textAlign = android.graphics.Paint.Align.LEFT
+        cv.drawText(label, panel.left + dp(14f), panel.centerY() + tp.textSize * .36f, tp); tp.textAlign = android.graphics.Paint.Align.CENTER
+        var x = panel.left + dp(14f) + labelW
+        for (v in values) {
+            val used = !left.remove(v)
+            val r = android.graphics.RectF(x, top + dp(8f), x + sz, top + dp(8f) + sz)
+            p.style = android.graphics.Paint.Style.FILL; p.color = if (used) 0xFF6E6A62.toInt() else 0xFFF6F0E2.toInt()
+            cv.drawRoundRect(r, sz * .18f, sz * .18f, p)
+            val o = sz * .26f; val rr = sz * .09f
+            val pts = when (v) {
+                1 -> listOf(0f to 0f); 2 -> listOf(-o to -o, o to o); 3 -> listOf(-o to -o, 0f to 0f, o to o)
+                4 -> listOf(-o to -o, o to -o, -o to o, o to o); 5 -> listOf(-o to -o, o to -o, 0f to 0f, -o to o, o to o)
+                else -> listOf(-o to -o, -o to 0f, -o to o, o to -o, o to 0f, o to o)
+            }
+            p.color = if (used) 0xFF3A3833.toInt() else 0xFF1A1A22.toInt()
+            for ((u, w) in pts) cv.drawCircle(r.centerX() + u, r.centerY() + w, rr, p)
+            x += sz + gap
+        }
     }
 }

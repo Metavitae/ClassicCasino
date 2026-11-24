@@ -73,6 +73,7 @@ class ChessActivity : FeltActivity() {
     private fun buildPanels() {
         val bottom = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14f), 0, dp(14f), dp(18f)) }
         root.addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        bottom.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ -> trayAbove(v) }
         placePanel = Look.row(this, 10f,
             Look.button(this, say("Move", "Mover"), Look.Kind.TEAL) { moveTable() },
             Look.button(this, say("Place table", "Poner la mesa"), Look.Kind.GOLD) { if (placeOk()) { stage = Stage.PLAY; refresh(); maybeBot() } }

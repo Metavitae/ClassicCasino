@@ -11,7 +11,7 @@ import android.opengl.Matrix
 
 /**
  * Backgammon in real 3D on the felt: an open walnut case with a cream leather field, burgundy and black points edged
- * in gold, ivory and ebony checkers with a turned bevel, and two ivory dice with real pips that tumble when rolled.
+ * in gold, ivory and deep red checkers (dark edges) with a turned bevel, and two ivory dice with real pips that tumble when rolled.
  * BackgammonView decides where every checker and die is (and the glides); this only draws.
  */
 class Backgammon3D : Board3D() {
@@ -26,24 +26,30 @@ class Backgammon3D : Board3D() {
     @Volatile var dice: List<Die> = emptyList()
     @Volatile var marks: List<Mark> = emptyList()
 
+    /** taps: every checker, so touching a stack from any angle picks its point */
+    override fun picks(): List<Pick> = checkers.map { Pick(it.x, it.z, it.y, it.y + CT, CH / 2) }
+    override fun topY() = FIELD_Y
+
     companion object {
         const val W = 0.56f; const val D = 0.40f; const val H = 0.02f
         const val RAIL = 0.016f; const val BAR = 0.036f
         val PW = (W - 2 * RAIL - BAR) / 12f
         const val CH = 0.037f          // a checker's width
         const val CT = 0.0075f         // and thickness
-        const val DIE = 0.017f
+        const val DIE = 0.03f
         val FIELD_D = D - 2 * RAIL
         /** where the field's top is */
         const val FIELD_Y = H * 0.55f
     }
 
     private lateinit var case: Mesh; private lateinit var barMesh: Mesh; private lateinit var checker: Mesh
-    private lateinit var dieBody: Mesh; private lateinit var pips: Mesh
+    private lateinit var dieBody: Mesh; private lateinit var pips: Mesh; private lateinit var cap: Mesh
     private val fieldTex = Tex(paintField())
     private val walnut = Mat.rgb(0x4E3020, 0f, .33f, .75f)
-    private val ivory = Mat.rgb(0xEEE3CB, 0f, .3f, .7f)
-    private val ebony = Mat.rgb(0x221A16, 0f, .26f, .9f)
+    private val ivory = Mat.rgb(0xF6F0E2, 0f, .3f, .7f)
+    private val ivoryEdge = Mat.rgb(0x3A2416, 0f, .32f, .7f)
+    private val red = Mat.rgb(0xA61E2C, 0f, .28f, .85f)
+    private val redEdge = Mat.rgb(0x2A0B10, 0f, .3f, .8f)
     private val dieMat = Mat.rgb(0xF4EEE2, 0f, .22f, .9f)
     private val pipMat = Mat.rgb(0x1A1A22, 0f, .4f, .3f)
     private val brass = Mat.rgb(0xD9B46A, 1f, .3f)
@@ -60,10 +66,12 @@ class Backgammon3D : Board3D() {
             case = b.mesh()
             val bb = Geo.B(); val m = FloatArray(16); Matrix.setIdentityM(m, 0); Matrix.translateM(m, 0, 0f, H / 2, 0f); bb.add(Geo.box(BAR, H, D), m); barMesh = bb.mesh()
             checker = Geo.lathe(Board3D.outline(1f, 0f, 0f, .47f, 0f, .5f, .12f, .5f, .78f, .46f, 1f, .38f, 1f, .36f, .9f, 0f, .9f), 36)
+            // the face on top, inside a dark edge ring, so each colour reads from any angle
+            cap = Geo.lathe(Board3D.outline(1f, 0f, .9f, .41f, .9f, .41f, 1.02f, .37f, 1.04f, 0f, 1.04f), 36)
             dieBody = Geo.box(DIE, DIE, DIE)
             pips = pipMesh()
             hinge = Geo.box(.012f, .003f, .03f)
-        } else { case.lost(); barMesh.lost(); checker.lost(); dieBody.lost(); pips.lost(); hinge.lost() }
+        } else { cap.lost(); case.lost(); barMesh.lost(); checker.lost(); dieBody.lost(); pips.lost(); hinge.lost() }
     }
 
     override fun drawGame() {
@@ -86,7 +94,10 @@ class Backgammon3D : Board3D() {
         for (d in dice) softDisc(d.x + .002f, FIELD_Y + .0009f, d.z + .004f, DIE * 1.6f / (1f + d.lift * 30f), DIE * 1.6f / (1f + d.lift * 30f), 0f, 0f, 0f, .5f)
         blend(false)
         beginLit()
-        for (c in checkers) lit(checker, if (c.white) ivory else ebony, place(c.x, c.y, c.z, 0f, CH, CT, CH))
+        for (c in checkers) {
+            val m = place(c.x, c.y, c.z, 0f, CH, CT, CH)
+            lit(checker, if (c.white) ivoryEdge else redEdge, m); lit(cap, if (c.white) ivory else red, m)
+        }
         for (d in dice) {
             val y = FIELD_Y + DIE / 2 + d.lift
             val m = dieModel(d, y)
@@ -137,7 +148,7 @@ class Backgammon3D : Board3D() {
         val n = 1024; val bmp = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888); val c = Canvas(bmp)
         val fw = W - 2 * RAIL; val sx = n / fw; val sz = n / FIELD_D
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        p.shader = LinearGradient(0f, 0f, 0f, n.toFloat(), intArrayOf(0xFFE9DCC0.toInt(), 0xFFDCCBA6.toInt(), 0xFFE9DCC0.toInt()), null, Shader.TileMode.CLAMP)
+        p.shader = LinearGradient(0f, 0f, 0f, n.toFloat(), intArrayOf(0xFF1F4D3C.toInt(), 0xFF183F31.toInt(), 0xFF1F4D3C.toInt()), null, Shader.TileMode.CLAMP)
         c.drawRect(0f, 0f, n.toFloat(), n.toFloat(), p); p.shader = null
         val len = FIELD_D * .42f
         for (i in 0 until 12) {
@@ -149,7 +160,7 @@ class Backgammon3D : Board3D() {
                 if (row == 0) { path.moveTo(x0, 0f); path.lineTo(x1, 0f); path.lineTo((x0 + x1) / 2, len * sz) }
                 else { path.moveTo(x0, n.toFloat()); path.lineTo(x1, n.toFloat()); path.lineTo((x0 + x1) / 2, n - len * sz) }
                 path.close()
-                p.style = Paint.Style.FILL; p.color = if (dark) 0xFF1F1A1C.toInt() else 0xFF7E1F2E.toInt(); c.drawPath(path, p)
+                p.style = Paint.Style.FILL; p.color = if (dark) 0xFF17130F.toInt() else 0xFFC9A66B.toInt(); c.drawPath(path, p)
                 p.style = Paint.Style.STROKE; p.strokeWidth = 2.5f; p.color = 0xFFD9B46A.toInt(); c.drawPath(path, p); p.style = Paint.Style.FILL
             }
         }

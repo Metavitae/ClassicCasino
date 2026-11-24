@@ -22,6 +22,11 @@ class DominoView(c: Context, val board3d: Domino3D) : BoardView(c, board3d) {
     var endChoices: List<Boolean> = emptyList()
     var banner: String? = null
     var onIdle: (() -> Unit)? = null
+    /** the tray: a tile of yours tapped there, and an end chosen there (true = left) */
+    var onTrayTile: ((Int) -> Unit)? = null
+    var onTrayEnd: ((Boolean) -> Unit)? = null
+    /** tiles that may be played now (bright in the tray; the rest dimmed) — empty when it is not your turn */
+    var playable: Set<Int> = emptySet()
 
     private val glideMs = if (motion) 420L else 0L
     private var seenPlayed = 0; private var seenHand = 0
@@ -159,6 +164,7 @@ class DominoView(c: Context, val board3d: Domino3D) : BoardView(c, board3d) {
         // the boneyard, face down, in two neat rows at the near left
         g.boneyard.forEachIndexed { i, tile -> list.add(Domino3D.Tile(tile, -.27f + (i % 7) * (TD + .003f), .105f + (i / 7) * (TW + .004f), 90f, faceUp = false)) }
         board3d.tiles = list
+        board3d.handPicks = mine.indices.map { com.metavitae.classiccasino.gl.Board3D.Pick(myX(it, mine.size), .19f, 0f, TD + .012f, TW / 2.6f) }
         board3d.ends = endChoices.mapNotNull { if (it) leftNext else rightNext }.map { Domino3D.End(it.x, it.z, it.ry) }
         if (t >= 1f && gAt > 0) { gAt = 0; post { onIdle?.invoke() } }
         return t < 1f
@@ -174,5 +180,72 @@ class DominoView(c: Context, val board3d: Domino3D) : BoardView(c, board3d) {
             pillCentered(cv, x, z + dz, label, gm.turn() == s && gm.phase() == Domino.Phase.PLAYING)
         }
         banner?.let { pillCentered(cv, g.cx, g.cy - dp(40f), it, true) }
+    }
+
+    // ------------------------------------------------------------------ the tray: your tiles, big, always readable
+    private val trayHits = ArrayList<Pair<android.graphics.RectF, Int>>()   // tile, or -1 = left end, -2 = right end
+    override fun drawTray(cv: Canvas, bottom: Float, now: Long) {
+        trayHits.clear()
+        val g = game ?: return
+        val hand = g.hands[me]; if (hand.isEmpty()) return
+        val m = dp(12f); val gap = dp(6f)
+        val perRow = hand.size.coerceAtMost(7); val rows = (hand.size + 6) / 7
+        val tw = ((width - 2 * m - (perRow - 1) * gap) / perRow).coerceAtMost(dp(76f)); val th = tw / 2f
+        val panelH = rows * th + (rows - 1) * gap + dp(16f)
+        val top = bottom - panelH
+        // end choices first, above the tray: "on 3" / "on 5"
+        if (picked >= 0 && endChoices.size == 2) {
+            val ey = top - dp(30f)
+            for ((i, left) in listOf(true, false).withIndex()) {
+                val n = if (left) g.leftEnd() else g.rightEnd()
+                val label = if (left) context.say("◀  on $n", "◀  en $n") else context.say("on $n  ▶", "en $n  ▶")
+                tp.textSize = dp(15f); tp.typeface = android.graphics.Typeface.DEFAULT_BOLD
+                val w = tp.measureText(label) + dp(28f); val cx = if (i == 0) width / 2f - w / 2 - dp(8f) else width / 2f + w / 2 + dp(8f)
+                val r = android.graphics.RectF(cx - w / 2, ey - dp(19f), cx + w / 2, ey + dp(19f))
+                drawPill(cv, r, label, true); trayHits.add(r to if (left) -1 else -2)
+            }
+        }
+        p.style = android.graphics.Paint.Style.FILL; p.color = 0xB30B0E17.toInt()
+        val panel = android.graphics.RectF(m / 2, top, width - m / 2, bottom)
+        cv.drawRoundRect(panel, dp(16f), dp(16f), p)
+        p.style = android.graphics.Paint.Style.STROKE; p.strokeWidth = dp(1f); p.color = Look.EDGE; cv.drawRoundRect(panel, dp(16f), dp(16f), p)
+        for ((i, tile) in hand.withIndex()) {
+            val row = i / 7; val inRow = if (row < rows - 1) 7 else hand.size - row * 7
+            val rowW = inRow * tw + (inRow - 1) * gap
+            val x = (width - rowW) / 2f + (i % 7) * (tw + gap); val y = top + dp(8f) + row * (th + gap)
+            val sel = tile == picked
+            val r = android.graphics.RectF(x, y - (if (sel) dp(4f) else 0f), x + tw, y + th - (if (sel) dp(4f) else 0f))
+            val dim = playable.isNotEmpty() && tile !in playable
+            drawTile2d(cv, r, tile, dim, sel)
+            trayHits.add(r to tile)
+        }
+    }
+    override fun tray(x: Float, y: Float): Boolean {
+        val hit = trayHits.firstOrNull { it.first.contains(x, y) } ?: return false
+        when (hit.second) { -1 -> onTrayEnd?.invoke(true); -2 -> onTrayEnd?.invoke(false); else -> onTrayTile?.invoke(hit.second) }
+        return true
+    }
+    /** a tile face drawn flat: ivory, a line down the middle, pips big and dark */
+    private fun drawTile2d(cv: Canvas, r: android.graphics.RectF, tile: Int, dim: Boolean, sel: Boolean) {
+        val rad = r.height() * .14f
+        p.style = android.graphics.Paint.Style.FILL; p.color = if (dim) 0xFF8F8A80.toInt() else 0xFFF4ECDC.toInt()
+        cv.drawRoundRect(r, rad, rad, p)
+        p.style = android.graphics.Paint.Style.STROKE
+        p.strokeWidth = if (sel) dp(3f) else dp(1f); p.color = if (sel) Look.GOLD else 0x55000000
+        cv.drawRoundRect(r, rad, rad, p); p.style = android.graphics.Paint.Style.FILL
+        p.color = 0xFF2A2A30.toInt(); cv.drawRect(r.centerX() - dp(1f), r.top + r.height() * .14f, r.centerX() + dp(1f), r.bottom - r.height() * .14f, p)
+        val half = r.width() / 2
+        pips2d(cv, r.left + half / 2, r.centerY(), r.height(), Domino.lo(tile))
+        pips2d(cv, r.left + half * 1.5f, r.centerY(), r.height(), Domino.hi(tile))
+    }
+    private fun pips2d(cv: Canvas, cx: Float, cy: Float, h: Float, n: Int) {
+        val o = h * .26f; val rr = h * .095f
+        val pts = when (n) {
+            0 -> emptyList(); 1 -> listOf(0f to 0f); 2 -> listOf(-o to -o, o to o); 3 -> listOf(-o to -o, 0f to 0f, o to o)
+            4 -> listOf(-o to -o, o to -o, -o to o, o to o); 5 -> listOf(-o to -o, o to -o, 0f to 0f, -o to o, o to o)
+            else -> listOf(-o to -o, o to -o, -o to 0f, o to 0f, -o to o, o to o)
+        }
+        p.color = 0xFF16161C.toInt()
+        for ((u, v) in pts) cv.drawCircle(cx + u, cy + v, rr, p)
     }
 }

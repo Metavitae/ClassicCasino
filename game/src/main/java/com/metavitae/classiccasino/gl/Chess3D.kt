@@ -26,6 +26,14 @@ class Chess3D : Board3D() {
     /** the board turned round for the black player */
     @Volatile var flipped = false
 
+    /** taps: each piece on the board, as tall as it stands (a piece's head counts, from any angle) */
+    override fun picks(): List<Pick> {
+        val hgt = floatArrayOf(0f, .85f, 1.15f, 1.25f, 1.0f, 1.45f, 1.65f)
+        return pieces.filter { it.alpha > .5f && kotlin.math.abs(it.x) < S * 4 && kotlin.math.abs(it.z) < S * 4 }
+            .map { Pick(it.x, it.z, TOP, TOP + hgt[it.type] * S * it.s + it.lift, S * .40f) }
+    }
+    override fun topY() = TOP
+
     companion object {
         /** one square, in metres (a real club board: 4.5 cm) */
         const val S = 0.045f

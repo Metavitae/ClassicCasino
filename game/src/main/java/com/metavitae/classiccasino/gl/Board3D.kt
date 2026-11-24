@@ -44,8 +44,59 @@ abstract class Board3D : Scene3D {
     }
     final override fun drawLite(w: Int, h: Int) { LiteCam.make(w, h, liteCy, vp, eye); Matrix.setIdentityM(table, 0); draw() }
 
+    // ------------------------------------------------------------------ taps: what your finger is on, the way you see it
+    /** something a tap can hit: a standing shape round (x, z) from y0 up to y1, r wide; a hit tells the game (x, z) */
+    class Pick(val x: Float, val z: Float, val y0: Float, val y1: Float, val r: Float)
+    /** the shapes a tap can hit (the game's own pieces); a miss falls through to the board's top */
+    protected open fun picks(): List<Pick> = emptyList()
+    /** the height of the board's playing top, where a tap that hits no piece lands */
+    protected open fun topY(): Float = 0f
+    private val pickLock = Any(); private val pickM = FloatArray(16); private var pickW = 0; private var pickH = 0
+    private val vpI = IntArray(4)
+
+    /**
+     * Where a tap at screen (sx, sy) lands, in metres on the felt, as seen in the 3D picture last drawn: on the piece
+     * the finger covers (so a standing piece's head counts, from any angle), else on the board's top. Null = nothing drawn yet.
+     */
+    fun pick(sx: Float, sy: Float): FloatArray? {
+        val inv = FloatArray(16); val w: Int; val h: Int
+        synchronized(pickLock) { if (pickW == 0 || !Matrix.invertM(inv, 0, pickM, 0)) return null; w = pickW; h = pickH }
+        val nx = sx / w * 2f - 1f; val ny = 1f - sy / h * 2f
+        val a = FloatArray(4); val b = FloatArray(4)
+        Matrix.multiplyMV(a, 0, inv, 0, floatArrayOf(nx, ny, -1f, 1f), 0); Matrix.multiplyMV(b, 0, inv, 0, floatArrayOf(nx, ny, 1f, 1f), 0)
+        if (a[3] == 0f || b[3] == 0f) return null
+        val ox = a[0] / a[3]; val oy = a[1] / a[3]; val oz = a[2] / a[3]
+        val dx = b[0] / b[3] - ox; val dy = b[1] / b[3] - oy; val dz = b[2] / b[3] - oz
+        // the nearest piece the ray passes through (an upright cylinder, a little wider than the piece: fingers are big)
+        var best: Pick? = null; var bt = Float.MAX_VALUE
+        val aa = dx * dx + dz * dz
+        for (pk in picks()) {
+            val r = pk.r * 1.3f
+            val ex = ox - pk.x; val ez = oz - pk.z
+            var t = Float.MAX_VALUE
+            if (aa > 1e-12f) {
+                val bb = 2f * (ex * dx + ez * dz); val cc = ex * ex + ez * ez - r * r
+                val disc = bb * bb - 4f * aa * cc
+                if (disc >= 0f) {
+                    val sq = sqrt(disc)
+                    for (tt in floatArrayOf((-bb - sq) / (2f * aa), (-bb + sq) / (2f * aa))) { val y = oy + dy * tt; if (tt > 0f && y >= pk.y0 && y <= pk.y1 + .004f && tt < t) t = tt }
+                }
+            }
+            // its top, seen from above
+            if (dy != 0f) { val tt = (pk.y1 - oy) / dy; if (tt > 0f) { val qx = ox + dx * tt - pk.x; val qz = oz + dz * tt - pk.z; if (qx * qx + qz * qz <= r * r && tt < t) t = tt } }
+            if (t < bt) { bt = t; best = pk }
+        }
+        best?.let { return floatArrayOf(it.x, it.z) }
+        if (dy == 0f) return null
+        val t = (topY() - oy) / dy
+        if (t <= 0f) return null
+        return floatArrayOf(ox + dx * t, oz + dz * t)
+    }
+
     private fun draw() {
         if (!ready) return
+        GLES20.glGetIntegerv(GLES20.GL_VIEWPORT, vpI, 0)
+        synchronized(pickLock) { Matrix.multiplyMM(pickM, 0, vp, 0, table, 0); pickW = vpI[2]; pickH = vpI[3] }
         GLES20.glEnable(GLES20.GL_DEPTH_TEST); GLES20.glDepthMask(true); GLES20.glDisable(GLES20.GL_CULL_FACE)
         felt?.let { b ->
             if (feltTex.bmp !== b) feltTex.bmp = b

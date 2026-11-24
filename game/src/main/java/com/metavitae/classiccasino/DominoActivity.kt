@@ -52,6 +52,8 @@ class DominoActivity : FeltActivity() {
         buildFelt()
         dv.onPlaced = { refresh() }
         dv.onTableTap = { x, z -> tapped(x, z) }
+        dv.onTrayTile = { t -> pickTile(t) }
+        dv.onTrayEnd = { left -> if (stage == Stage.PLAY && myTurn() && dv.picked >= 0 && left in dv.endChoices) play(dv.picked, left) }
         dv.onIdle = { ui.post { refresh(); houseTurn() } }
         buildPanels()
         setContentView(root)
@@ -72,6 +74,7 @@ class DominoActivity : FeltActivity() {
     private fun buildPanels() {
         val bottom = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14f), 0, dp(14f), dp(18f)) }
         root.addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        bottom.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ -> trayAbove(v) }
         placePanel = Look.row(this, 10f,
             Look.button(this, say("Move", "Mover"), Look.Kind.TEAL) { moveTable() },
             Look.button(this, say("Place table", "Poner la mesa"), Look.Kind.GOLD) { if (placeOk()) { stage = Stage.PLAY; refresh(); houseTurn() } }
@@ -95,12 +98,20 @@ class DominoActivity : FeltActivity() {
 
     // ------------------------------------------------------------------ playing
     private fun tapped(x: Float, z: Float) {
-        val g = game ?: return
+        if (game == null) return
         if (stage != Stage.PLAY || !myTurn()) return
         val end = dv.endAt(x, z)
         if (dv.picked >= 0 && end != null) { play(dv.picked, end); return }
         val t = dv.handTileAt(x, z)
         if (t < 0) { dv.picked = -1; dv.endChoices = emptyList(); refresh(); return }
+        pickTile(t)
+    }
+
+    /** a tile of yours was tapped (on the table or in the tray) */
+    private fun pickTile(t: Int) {
+        val g = game ?: return
+        if (stage != Stage.PLAY || !myTurn()) return
+        if (dv.picked == t && dv.endChoices.size == 2) return
         if (t !in g.playable()) { Toast.makeText(this, say("That one doesn't fit", "Esa no entra"), Toast.LENGTH_SHORT).show(); return }
         val choices = listOf(true, false).filter { g.fits(t, it) }
         val sameEnds = g.line.isEmpty() || g.leftEnd() == g.rightEnd()
@@ -182,6 +193,8 @@ class DominoActivity : FeltActivity() {
             myTurn() && g.mustPass() -> say("Pass", "Paso")
             else -> null
         }
+        dv.playable = if (g != null && myTurn()) g.playable().toSet() else emptySet()
+        dv.invalidate()
         mainBtn.visibility = if (label != null) View.VISIBLE else View.INVISIBLE
         if (label != null) mainBtn.text = label
         hint.text = when (stage) {
@@ -190,8 +203,8 @@ class DominoActivity : FeltActivity() {
             Stage.PLAY -> when {
                 g == null -> if (l?.host == true) say("Show your friends the code (👥)", "Muestra el código a tus amigos (👥)") else say("Waiting for the host to start", "Esperando a que el anfitrión empiece")
                 g.phase() != Domino.Phase.PLAYING -> ""
-                myTurn() && dv.picked >= 0 -> say("Touch the end where it goes", "Toca el extremo donde va")
-                myTurn() && g.playable().isNotEmpty() -> say("Your turn: touch a tile", "Tu turno: toca una ficha")
+                myTurn() && dv.picked >= 0 -> say("Touch the end where it goes, or pick below", "Toca el extremo donde va, o elige abajo")
+                myTurn() && g.playable().isNotEmpty() -> say("Your turn: touch a tile (here below too)", "Tu turno: toca una ficha (también aquí abajo)")
                 myTurn() -> ""
                 else -> g.names[g.turn()] + say(" is playing", " está jugando")
             }

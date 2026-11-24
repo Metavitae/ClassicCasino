@@ -25,6 +25,14 @@ abstract class BoardView(c: Context, val scene: Board3D) : FeltView(c) {
     /** words on the table (names, a total, "Check"), drawn in felt layout pixels */
     protected open fun drawWords(cv: Canvas, g: Geo, now: Long) {}
 
+    /** where the buttons start (screen pixels from the top): the tray sits just above them; 0 = the view's bottom */
+    var trayBottom = 0f
+    /** a strip just above the buttons, in screen space (never tilted), for what must read at a glance: your tiles, the dice */
+    protected open fun drawTray(cv: Canvas, bottom: Float, now: Long) {}
+    /** a tap on the tray: true = it was for the tray */
+    protected open fun tray(x: Float, y: Float): Boolean = false
+    protected fun trayFloor() = if (trayBottom > 0f) trayBottom - dp(10f) else height - dp(10f)
+
     override fun hasGame() = true
     override fun drawGame(cv: Canvas, g: Geo, now: Long) {}
 
@@ -45,6 +53,7 @@ abstract class BoardView(c: Context, val scene: Board3D) : FeltView(c) {
         val w = warpFor(g); lastWarp = w; lastGeo = g
         cv.save(); cv.concat(w)
         try { drawWords(cv, g, now) } finally { cv.restore() }
+        drawTray(cv, trayFloor(), now)
         if (tableLost()) {
             pillCentered(cv, width / 2f, g.cy - g.fh / 2 - dp(26f),
                 if (arLostLong) context.say("Lost the table. Aim at it and tap it", "Perdí la mesa. Apunta a ella y tócala")
@@ -58,6 +67,10 @@ abstract class BoardView(c: Context, val scene: Board3D) : FeltView(c) {
         if (placing || (arMode && arLostLong && arQuad == null)) return super.onTouchEvent(e)
         if (e.action == MotionEvent.ACTION_DOWN) return true
         if (e.action != MotionEvent.ACTION_UP) return true
+        if (tray(e.x, e.y)) { performClick(); return true }
+        // the 3D picture says what the finger is on (a piece's head counts, from any angle)
+        val hit = scene.pick(e.x, e.y)
+        if (hit != null) { performClick(); onTableTap?.invoke(hit[0], hit[1]); return true }
         val w = lastWarp ?: return true; val g = lastGeo ?: return true
         val inv = android.graphics.Matrix(); if (!w.invert(inv)) return true
         val pt = floatArrayOf(e.x, e.y); inv.mapPoints(pt)

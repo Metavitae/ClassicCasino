@@ -66,6 +66,8 @@ class ArTable(
     private val uv: FloatBuffer = buf(FloatArray(8))
     private val viewM = FloatArray(16); private val proj = FloatArray(16); private val vp = FloatArray(16)
     private val tableM = FloatArray(16); private val eye = FloatArray(3)
+    /** vp / tableM / eye hold the last good view of the table */
+    private var haveLast = false
 
     fun tapAt(x: Float, y: Float) { tap = floatArrayOf(x, y) }
     fun clear() { clearAsked = true }
@@ -79,7 +81,7 @@ class ArTable(
                     c.planeFindingMode = Config.PlaneFindingMode.HORIZONTAL
                     c.updateMode = Config.UpdateMode.LATEST_CAMERA_IMAGE
                     c.lightEstimationMode = Config.LightEstimationMode.DISABLED
-                    c.instantPlacementMode = Config.InstantPlacementMode.LOCAL_Y_UP
+                    c.instantPlacementMode = Config.InstantPlacementMode.DISABLED
                     s.configure(c)
                 }
             } catch (e: Exception) { failed = e.javaClass.simpleName; return false }
@@ -119,12 +121,13 @@ class ArTable(
             if (frame.timestamp != 0L) drawCamera()
             val cam = frame.camera
 
-            if (clearAsked) { clearAsked = false; anchor?.detach(); anchor = null; lastCenter = null; onPinned(false, false) }
+            if (clearAsked) { clearAsked = false; anchor?.detach(); anchor = null; lastCenter = null; haveLast = false; onPinned(false, false) }
             tap?.let { t ->
                 tap = null
                 if (cam.trackingState == TrackingState.TRACKING) {
-                    // a real table top first; if none is found yet, a best guess at about a metre (it firms up as you move)
-                    val hit = planeHit(frame, t[0], t[1]) ?: frame.hitTestInstantPlacement(t[0], t[1], 1.0f).firstOrNull()
+                    // only a real table top (founder Nov 24: a best guess at a metre drifted as Google AR firmed it up);
+                    // inside the part of the table it has seen first, else anywhere on that same table top
+                    val hit = planeHit(frame, t[0], t[1]) ?: planeHit(frame, t[0], t[1], inside = false)
                     if (pin(hit, cam)) onPinned(true, false) else onPinned(anchor != null, true)
                 } else onPinned(anchor != null, true)
             }
@@ -143,8 +146,11 @@ class ArTable(
                     if (pin(planeHit(frame, c[0], c[1]), cam)) lostWhy += " · found again by itself"
                 }
                 onCorners(null)
-                // the table was set before: the game goes on, drawn at a fixed tilt over the camera picture
-                if (scene != null && lastCenter != null) scene.drawLite(w, h)
+                if (scene != null && lastCenter != null) {
+                    // a short loss (too close, a quick swing): the table stays where it was last seen, no jump;
+                    // a long one: the game goes on at a fixed tilt over the camera picture
+                    if (!lostLong && haveLast) scene.drawAr(vp, tableM, eye) else scene.drawLite(w, h)
+                }
                 return
             }
             if (lostSince != 0L) {
@@ -152,6 +158,7 @@ class ArTable(
                 if (ms > 1000) onLost(false, "table back after ${"%.1f".format(ms / 1000f)} s ($lostWhy)") else if (lostLong) onLost(false, null)
                 lostSince = 0L; lostLong = false; lostWhy = ""
             }
+            haveLast = true
             cam.getViewMatrix(viewM, 0); cam.getProjectionMatrix(proj, 0, 0.03f, 60f)
             Matrix.multiplyMM(vp, 0, proj, 0, viewM, 0)
             val p = an.pose
@@ -184,14 +191,15 @@ class ArTable(
         } catch (e: Exception) { onCorners(null) }
     }
 
-    private fun planeHit(frame: com.google.ar.core.Frame, x: Float, y: Float): HitResult? = frame.hitTest(x, y).firstOrNull { r ->
+    private fun planeHit(frame: com.google.ar.core.Frame, x: Float, y: Float, inside: Boolean = true): HitResult? = frame.hitTest(x, y).firstOrNull { r ->
         val tr = r.trackable
-        tr is Plane && tr.type == Plane.Type.HORIZONTAL_UPWARD_FACING && tr.isPoseInPolygon(r.hitPose)
+        tr is Plane && tr.type == Plane.Type.HORIZONTAL_UPWARD_FACING && tr.trackingState == TrackingState.TRACKING && (!inside || tr.isPoseInPolygon(r.hitPose))
     }
 
     /** Pins the felt at this hit, its guest edge facing the phone. False when there was nothing to pin to. */
     private fun pin(hit: HitResult?, cam: com.google.ar.core.Camera): Boolean {
-        val made = hit?.let { runCatching { it.createAnchor() }.getOrNull() } ?: return false
+        // pinned to the room, not to Google AR's idea of the table top (that one pauses and shifts as the table is re-measured)
+        val made = hit?.let { h -> runCatching { session?.createAnchor(h.hitPose) }.getOrNull() } ?: return false
         anchor?.detach(); anchor = made
         val p = made.pose; val c = cam.pose
         var fx = p.tx() - c.tx(); var fz = p.tz() - c.tz()

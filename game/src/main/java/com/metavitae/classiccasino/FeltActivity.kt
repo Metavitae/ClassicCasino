@@ -73,6 +73,8 @@ abstract class FeltActivity : ComponentActivity() {
         felt.arPinned -> say("There it is. Tap again to move it", "Ahí está. Toca otra vez para moverla")
         else -> say("Move the phone slowly over the table, then tap it", "Mueve el teléfono despacio sobre la mesa y tócala")
     }
+    /** the board games' tray sits just above this panel of buttons */
+    protected fun trayAbove(v: View) { (felt as? BoardView)?.let { it.trayBottom = v.top.toFloat() + v.paddingTop; it.invalidate() } }
     protected fun moveTable() { val a = ar; if (a != null) a.clear() else { felt.anchorY = -1f; felt.invalidate() } }
     /** True when the table may be left as placed (Google AR needs a tap on the real table first). */
     protected fun placeOk(): Boolean {
