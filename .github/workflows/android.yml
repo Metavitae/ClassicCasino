@@ -36,6 +36,9 @@ jobs:
       - name: Chess rules checks (perft counts, mate, draws, the house's player)
         run: java -cp engine/build/main com.metavitae.classiccasino.engine.ChessTests
 
+      - name: Backgammon rules checks (bar, hits, bearing off, both dice, gammons, the house's player)
+        run: java -cp engine/build/main com.metavitae.classiccasino.engine.BackgammonTests
+
       - name: Table link checks (several phones at one table, on a pretend Wi-Fi that loses messages)
         run: java -cp engine/build/main com.metavitae.classiccasino.engine.SyncTests
 
