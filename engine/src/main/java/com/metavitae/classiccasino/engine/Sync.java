@@ -57,6 +57,8 @@ public class Sync {
     private String gameName = "";
     private long aidNext = 1, pendingAid = 0, hostLastAid = 0;
     private String pending;
+    /** moves made while one is still on its way (quick chip taps): sent one after another, in order */
+    private final java.util.ArrayDeque<String> queued = new java.util.ArrayDeque<>();
     private long hostHeard;
     private boolean refused;
     private String refusedWhy = "";
@@ -83,6 +85,8 @@ public class Sync {
     public String gameName() { return gameName; }
     /** guest: a move sent and not yet used by the host */
     public boolean waiting() { return pending != null; }
+    /** guest: forget moves not yet sent (e.g. the turn moved on) */
+    public void dropQueued() { queued.clear(); }
     public long hostSilentMs(long now) { return host ? 0 : (hostHeard == 0 ? 0 : now - hostHeard); }
 
     /** host: the friends at the table: seat -> name */
@@ -107,7 +111,8 @@ public class Sync {
     }
     /** guest: one move of its own seat (e.g. "act|HIT"). It is applied when it comes back from the host. */
     public boolean guestDo(String move) {
-        if (host || mySeat < 0 || pending != null || move == null || move.length() > MAX_EVENT || move.indexOf('\n') >= 0) return false;
+        if (host || mySeat < 0 || move == null || move.length() > MAX_EVENT || move.indexOf('\n') >= 0) return false;
+        if (pending != null) { if (queued.size() >= 20) return false; queued.add(move); return true; }
         pending = move; pendingAid = aidNext++;
         sendPending();
         return true;
@@ -224,7 +229,10 @@ public class Sync {
                     log.add(e);
                 }
                 if (lastAid > hostLastAid) hostLastAid = lastAid;
-                if (pending != null && hostLastAid >= pendingAid) pending = null;
+                if (pending != null && hostLastAid >= pendingAid) {
+                    pending = null;
+                    if (!queued.isEmpty()) { pending = queued.poll(); pendingAid = aidNext++; sendPending(); }
+                }
                 send(0, "K\n" + (log.size() - 1));
                 break;
             }

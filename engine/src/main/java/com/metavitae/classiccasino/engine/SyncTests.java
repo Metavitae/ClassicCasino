@@ -154,6 +154,20 @@ public class SyncTests {
         }
         check("hold'em: 8 hands, host + friend + 2 house players, 25 % loss, same table on both phones", hands == 8 && gh.game.record().equals(hh.game.record()), hands + " hands · " + hh.game.record().size() + " lines");
 
+        // ---- roulette: quick chip taps queue up, the ball lands the same on both phones, no invented spots
+        Net n7 = new Net(31, 0.25);
+        RouletteSync hr2 = new RouletteSync(), gr = new RouletteSync();
+        Sync HR = Sync.host(hr2, n7.out(1), "roulette", "roulette|55", "sit|Host|1000|0");
+        Sync GR = Sync.guest(gr, n7.out(2), "Ana", "1000");
+        n7.phones.put(1L, HR); n7.phones.put(2L, GR); n7.settle();
+        GR.guestDo("bet|red|50"); GR.guestDo("bet|17|10"); GR.guestDo("bet|split 1-2|20"); n7.settle();
+        int before7 = hr2.game.seats.get(1).bets.size();
+        HR.onMessage(2, "A\n50\nbet|split 1-9|10".getBytes(StandardCharsets.UTF_8), n7.now);     // not a real split
+        HR.onMessage(2, "A\n51\nbet|fake 0-36|10".getBytes(StandardCharsets.UTF_8), n7.now);     // not a spot at all
+        HR.hostDo("bet|0|black|100"); HR.hostDo("spin"); n7.settle();
+        check("roulette: 3 quick taps all arrive, made-up spots refused", before7 == 3 && hr2.game.spins() == 1, before7 + " bets");
+        check("roulette: the ball lands on the same number on both phones, same points", gr.game.results().equals(hr2.game.results()) && gr.game.seats.get(1).points == hr2.game.seats.get(1).points && gr.game.record().equals(hr2.game.record()), "number " + hr2.game.results());
+
         // ---- names cannot carry separators
         check("names are cleaned", Sync.clean("Ana|\nbet", 14).equals("Anabet"), Sync.clean("Ana|\nbet", 14));
         return results;

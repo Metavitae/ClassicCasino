@@ -24,6 +24,8 @@ import kotlin.math.sin
  * The last numbers stand on the right of the wheel, your bet on the left.
  */
 class RouletteView(c: Context) : FeltView(c) {
+    /** this phone's seat (several phones) */
+    var seat = 0
     var game: Roulette? = null
     var onIdle: (() -> Unit)? = null
     /** While the ball runs (and on the result) the chips that were bet stay on the felt; -1 = what is on the board now. */
@@ -150,7 +152,7 @@ class RouletteView(c: Context) : FeltView(c) {
             tp.color = Color.WHITE; tp.textSize = hr * 0.95f; tp.typeface = Typeface.DEFAULT_BOLD; tp.alpha = 255
             cv.drawText("$n", hx, y + tp.textSize * 0.36f, tp)
         }
-        val on = if (betShown >= 0) betShown else game.seats[0].onTable()
+        val on = if (betShown >= 0) betShown else game.seats[seat.coerceIn(0, game.seats.size - 1)].onTable()
         if (on > 0) drawChips(cv, g.cx - g.fw * 0.375f, wy + g.fh * 0.04f, g.cw * 0.32f, on)
     }
 

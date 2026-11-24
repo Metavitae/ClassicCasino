@@ -21,7 +21,7 @@ import com.metavitae.classiccasino.engine.Roulette
  *   --ez flat true = the old flat wheel; --ez lite true = no Google AR (the 3D wheel at a fixed tilt)
  */
 class RouletteActivity : FeltActivity() {
-    private enum class Stage { PLACE, BET, SPIN, RESULT }
+    private enum class Stage { WAIT, PLACE, BET, SPIN, RESULT }
     private var stage = Stage.PLACE
 
     private lateinit var game: Roulette
@@ -47,21 +47,33 @@ class RouletteActivity : FeltActivity() {
     override fun placingNow() = stage == Stage.PLACE
     override fun help() = Tutorial.show(this, root, Tutorial.ROULETTE) {}
 
+    /** several phones (founder, Nov 23): everyone bets on their own phone, the host spins */
+    private var link: TableLink? = null
+    private val rs = com.metavitae.classiccasino.engine.RouletteSync()
+    private var friends: Friends? = null
+    private val meSeat get() = link?.sync?.seat()?.coerceAtLeast(0) ?: 0
+    private fun hasGame() = ::game.isInitialized
+    private var seenSpins = 0
+
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        game = Roulette(System.nanoTime())
-        game.sit(say("You", "Tú"), true, Prefs.points(this))
+        val join = intent.getStringExtra("join"); val hosting = intent.getBooleanExtra("host", false)
         chip = getSharedPreferences("casino", MODE_PRIVATE).getInt("rchip", 10)
-
-        rv = RouletteView(this).apply { game = this@RouletteActivity.game; wheel3d = this@RouletteActivity.wheel3d }
+        rv = RouletteView(this).apply { wheel3d = this@RouletteActivity.wheel3d }
+        if (join == null && !hosting) {
+            game = Roulette(System.nanoTime())
+            game.sit(say("You", "Tú"), true, Prefs.points(this))
+            rv.game = game
+        }
         buildFelt()
+        if (join != null || hosting) startLink(join)
         rv.onPlaced = { refresh() }
         rv.onIdle = { landed() }
         buildPanels()
         setContentView(root)
 
         decideAr(0, intent.getBooleanExtra("lite", false))
-        go(Stage.PLACE)
+        go(if (hasGame()) Stage.PLACE else Stage.WAIT)
         if (!Prefs.flag(this, "tut_roulette")) { Prefs.set(this, "tut_roulette", true); Tutorial.show(this, root, Tutorial.ROULETTE) {} }
         intent.getIntExtra("auto", 0).let { if (it > 0) { autoLeft = it; ui.postDelayed(autoTick, 1500) } }
     }
@@ -98,13 +110,13 @@ class RouletteActivity : FeltActivity() {
             chips.addView(v, LinearLayout.LayoutParams(dp(50f), dp(50f)).apply { marginEnd = dp(8f) })
         }
         chips.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        chips.addView(Look.button(this, say("Undo", "Deshacer"), Look.Kind.GLASS, 14f) { if (game.undo(0)) { Sfx.card(Sfx.CHIP); changed() } }, LinearLayout.LayoutParams(-2, -2))
+        chips.addView(Look.button(this, say("Undo", "Deshacer"), Look.Kind.GLASS, 14f) { val l = link; if (l != null) { if (game.seats[meSeat].bets.isNotEmpty()) { l.sync.doMine("undo|$meSeat", "undo"); Sfx.card(Sfx.CHIP); synced() } } else if (game.undo(0)) { Sfx.card(Sfx.CHIP); changed() } }, LinearLayout.LayoutParams(-2, -2))
         betPanel.addView(chips, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10f); bottomMargin = dp(10f) })
         paintChips()
 
         spinBtn = Look.button(this, Look.twoLine(say("Spin", "Girar"), say("Girar", "Spin")), Look.Kind.GOLD, 17f) { spin() }
         betPanel.addView(Look.row(this, 10f,
-            Look.button(this, say("Clear", "Borrar"), Look.Kind.TEAL) { if (game.clear(0) > 0) { Sfx.card(Sfx.COLLECT); changed() } },
+            Look.button(this, say("Clear", "Borrar"), Look.Kind.TEAL) { val l = link; if (l != null) { if (game.seats[meSeat].bets.isNotEmpty()) { l.sync.doMine("clear|$meSeat", "clear"); Sfx.card(Sfx.COLLECT); synced() } } else if (game.clear(0) > 0) { Sfx.card(Sfx.COLLECT); changed() } },
             spinBtn
         ).apply { (getChildAt(1).layoutParams as LinearLayout.LayoutParams).weight = 2f })
         bottom.addView(betPanel)
@@ -148,7 +160,13 @@ class RouletteActivity : FeltActivity() {
 
     private fun newSpin() {
         resultCard?.let { root.removeView(it) }; resultCard = null
-        val me = game.seats[0]
+        val me = game.seats[meSeat]
+        val l = link
+        if (l != null) {
+            if (me.points < Roulette.STEP && me.bets.isEmpty()) { l.sync.doMine("refill|$meSeat", "refill"); Prefs.setPoints(this, 1000) }
+            board.lastNumber = number; rv.betShown = -1
+            go(Stage.BET); showBoard(true); synced(); return
+        }
         if (me.points < Roulette.STEP && me.bets.isEmpty()) {
             me.points = 1000; Prefs.setPoints(this, 1000)
             Toast.makeText(this, say("Fresh 1,000 points", "1,000 puntos nuevos"), Toast.LENGTH_SHORT).show()
@@ -164,8 +182,10 @@ class RouletteActivity : FeltActivity() {
 
     private fun bet(s: Roulette.Spot) {
         if (stage != Stage.BET) return
-        val me = game.seats[0]
+        val me = game.seats[meSeat]
         val a = minOf(chip, (me.points / Roulette.STEP) * Roulette.STEP)
+        val l = link
+        if (l != null && a > 0) { l.sync.doMine("bet|$meSeat|${s.id}|$a", "bet|${s.id}|$a"); Sfx.card(Sfx.CHIP); hint.text = "${spotName(s)} · +$a"; hint.visibility = View.VISIBLE; synced(); return }
         if (a <= 0 || !game.place(0, s, a)) {
             Toast.makeText(this, say("No points left for that chip", "No te quedan puntos para esa ficha"), Toast.LENGTH_SHORT).show(); return
         }
@@ -178,6 +198,12 @@ class RouletteActivity : FeltActivity() {
 
     private fun spin() {
         if (stage != Stage.BET) return
+        val l = link
+        if (l != null) {
+            if (!l.host) { Toast.makeText(this, say("The host spins the wheel", "El anfitrión gira la ruleta"), Toast.LENGTH_SHORT).show(); return }
+            if (game.seats.all { it.bets.isEmpty() }) { Toast.makeText(this, say("Nobody has a chip on the board yet", "Nadie tiene fichas en el tablero aún"), Toast.LENGTH_SHORT).show(); return }
+            l.sync.hostDo("spin"); synced(); return
+        }
         val me = game.seats[0]
         if (me.bets.isEmpty()) { Toast.makeText(this, say("Put a chip on the board first", "Primero pon una ficha en el tablero"), Toast.LENGTH_SHORT).show(); return }
         lastBets = me.bets.map { it.spot to it.amount }
@@ -213,11 +239,13 @@ class RouletteActivity : FeltActivity() {
     }
 
     override fun refresh() {
+        if (!hasGame()) { hint.text = say("Joining the table…", "Entrando a la mesa…"); hint.visibility = View.VISIBLE; placePanel.visibility = View.GONE; return }
         placePanel.visibility = if (stage == Stage.PLACE) View.VISIBLE else View.GONE
         if (stage == Stage.PLACE) betPanel.visibility = View.GONE
         hint.text = when (stage) {
+            Stage.WAIT -> say("Joining the table…", "Entrando a la mesa…")
             Stage.PLACE -> placeHint()
-            Stage.BET -> say("Tap the board to bet", "Toca el tablero para apostar")
+            Stage.BET -> if (link?.host == false) say("Bet on the board · the host spins", "Apuesta en el tablero · el anfitrión gira") else say("Tap the board to bet", "Toca el tablero para apostar")
             Stage.SPIN -> say("No more bets", "No va más")
             Stage.RESULT -> ""
         }
@@ -225,10 +253,11 @@ class RouletteActivity : FeltActivity() {
         refreshLines()
     }
     private fun refreshLines() {
-        val me = game.seats[0]
+        if (!hasGame()) return
+        val me = game.seats[meSeat]
         betLine.text = say("Your bet: ${fmt(me.onTable())}", "Tu apuesta: ${fmt(me.onTable())}")
         haveLine.text = say("You have ${fmt(me.points)}", "Tienes ${fmt(me.points)}")
-        spinBtn.alpha = if (me.bets.isEmpty()) 0.45f else 1f
+        spinBtn.alpha = if (link != null) (if (link!!.host && game.seats.any { it.bets.isNotEmpty() }) 1f else 0.45f) else if (me.bets.isEmpty()) 0.45f else 1f
     }
 
     // ------------------------------------------------------------------ names, as a player says them
@@ -254,10 +283,53 @@ class RouletteActivity : FeltActivity() {
         }
     }
 
+    // ------------------------------------------------------------------ several phones
+    private fun startLink(join: String?) {
+        val name = Prefs.name(this)
+        val l = if (join == null) TableLink.host(this, "roulette", name) { out -> com.metavitae.classiccasino.engine.Sync.host(rs, out, "roulette", "roulette|${System.nanoTime()}", "sit|${com.metavitae.classiccasino.engine.Sync.clean(name, 14).ifEmpty { "Host" }}|${Prefs.points(this)}|0") }
+                else TableLink.guest(this, join, name) { out -> com.metavitae.classiccasino.engine.Sync.guest(rs, out, name, Prefs.points(this).toString()) }
+        if (l == null) { Toast.makeText(this, say("That code is not a table", "Ese código no es una mesa"), Toast.LENGTH_LONG).show(); finish(); return }
+        link = l
+        l.onChange = { synced() }
+        if (l.host) { game = rs.game!!; rv.game = game }
+        friends = Friends(this, root, l, say("Roulette", "Ruleta"))
+        l.start()
+        diary(listOf("table link: ${if (l.host) "hosting" else "joining"} roulette"))
+        if (l.host) { friends?.show(); if (intent.getIntExtra("auto", 0) > 0) diary(listOf("TEST table code: ${l.qrText()}")) }
+    }
+    /** something came over the link: a new spin starts the wheel on every phone */
+    private fun synced() {
+        val l = link ?: return
+        if (l.sync.refused()) { Toast.makeText(this, say("That table is full", "Esa mesa está llena"), Toast.LENGTH_LONG).show(); finish(); return }
+        if (!hasGame()) {
+            val g = rs.game ?: return
+            if (!l.sync.joined()) return
+            game = g; rv.game = g; rv.seat = meSeat; board.seat = meSeat; seenSpins = g.spins(); recordAt = 0
+            go(Stage.PLACE); return
+        }
+        rv.seat = meSeat; board.seat = meSeat
+        val me = game.seats[meSeat]
+        if (game.spins() > seenSpins) {
+            seenSpins = game.spins()
+            number = game.results().last()
+            if (stage == Stage.PLACE) { refresh(); return }
+            resultCard?.let { root.removeView(it) }; resultCard = null
+            go(Stage.SPIN); showBoard(false)
+            rv.betShown = me.lastStaked
+            Prefs.setPoints(this, me.points)
+            rv.spin(number, SystemClock.uptimeMillis())
+            ui.postDelayed({ if (stage == Stage.SPIN) rv.settle() }, 9000)
+            return
+        }
+        if (me.bets.isNotEmpty()) lastBets = me.bets.map { it.spot to it.amount }
+        friends?.refresh(); changed()
+    }
+    override fun onDestroy() { link?.close(); link = null; super.onDestroy() }
+
     private fun showResult() {
         if (stage != Stage.SPIN) return
         stage = Stage.RESULT; refresh()
-        val me = game.seats[0]
+        val me = game.seats[meSeat]
         val net = me.lastBack - me.lastStaked
         Prefs.setPoints(this, me.points)
         diary(game.record().subList(recordAt, game.record().size)); recordAt = game.record().size
@@ -283,7 +355,7 @@ class RouletteActivity : FeltActivity() {
         }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(12f); bottomMargin = dp(16f) })
         val broke = me.points < Roulette.STEP
         val next = if (broke) Look.button(this, say("Fresh 1,000 points", "1,000 puntos nuevos"), Look.Kind.GOLD) {
-            me.points = 1000; Prefs.setPoints(this, 1000); newSpin()
+            if (link == null) { me.points = 1000; Prefs.setPoints(this, 1000) }; newSpin()
         } else Look.button(this, say("Next spin", "Otra tirada"), Look.Kind.GOLD) { newSpin() }
         card.addView(Look.row(this, 10f, Look.button(this, say("Leave", "Salir"), Look.Kind.TEAL) { finish() }, next)
             .apply { (getChildAt(1).layoutParams as LinearLayout.LayoutParams).weight = 2f }, LinearLayout.LayoutParams(-1, -2))
@@ -303,7 +375,8 @@ class RouletteActivity : FeltActivity() {
     override fun onPause() {
         super.onPause()
         // chips on the board that were never spun go back to you; a spin already thrown is already paid
-        val me = game.seats[0]
+        if (!hasGame()) return
+        val me = game.seats[meSeat]
         Prefs.setPoints(this, me.points + me.onTable())
         diary(game.record().subList(recordAt, game.record().size)); recordAt = game.record().size
     }
@@ -315,8 +388,13 @@ class RouletteActivity : FeltActivity() {
         override fun run() {
             if (autoLeft <= 0 || isFinishing) return
             when (stage) {
+                Stage.WAIT -> {}
                 Stage.PLACE -> if (rv.arMode && !rv.arPinned) { tapAsked = false; ar?.tapAt(rv.width / 2f, rv.height * 0.62f) } else placed()
-                Stage.BET -> {
+                Stage.BET -> if (link != null) {
+                    val r = java.util.Random()
+                    if (game.seats[meSeat].bets.isEmpty()) bet(if (r.nextBoolean()) Roulette.red() else Roulette.black())
+                    else if (link!!.host && game.seats.drop(1).all { it.bets.isNotEmpty() || link!!.sync.seatSilentMs(game.seats.indexOf(it), SystemClock.elapsedRealtime()) > 20_000 }) spin()
+                } else {
                     val r = game.rng()
                     if (game.seats[0].bets.isEmpty()) {
                         game.place(0, if (r.nextBoolean()) Roulette.red() else Roulette.black(), 50)
@@ -331,6 +409,7 @@ class RouletteActivity : FeltActivity() {
                 Stage.RESULT -> if (SystemClock.uptimeMillis() - resultAt > 1800) {
                     autoLeft--
                     if (autoLeft > 0) newSpin()
+                    if (link?.host == false) autoLeft++
                 }
             }
             ui.postDelayed(this, 900)

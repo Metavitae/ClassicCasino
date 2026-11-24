@@ -19,6 +19,8 @@ import com.metavitae.classiccasino.engine.Roulette
  * line between two numbers for a split, on a corner for four, on the bottom edge for a row of three or six.
  */
 class RouletteBoard(c: Context) : View(c) {
+    /** this phone's seat (several phones) */
+    var seat = 0
     var game: Roulette? = null
     /** The last number the ball landed on, ringed in gold. */
     var lastNumber = -1
@@ -189,7 +191,7 @@ class RouletteBoard(c: Context) : View(c) {
         val g = game ?: return
         val now = SystemClock.uptimeMillis()
         val sums = LinkedHashMap<String, Pair<Roulette.Spot, Int>>()
-        for (b in g.seats[0].bets) { val o = sums[b.spot.id]; sums[b.spot.id] = b.spot to ((o?.second ?: 0) + b.amount) }
+        for (b in g.seats[seat.coerceIn(0, g.seats.size - 1)].bets) { val o = sums[b.spot.id]; sums[b.spot.id] = b.spot to ((o?.second ?: 0) + b.amount) }
         val cr = minOf(u, rh) * 0.40f
         for ((id, sp) in sums) {
             val (x, y) = pos(sp.first)

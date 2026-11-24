@@ -116,7 +116,6 @@ class HomeActivity : ComponentActivity() {
 
     /** the picked game, as the host of a table for friends' phones */
     private fun host() {
-        if (picked() !in listOf(0, 3, 4, 5)) { Toast.makeText(this, say("Friends' phones come to Hold'em and Roulette next", "Los teléfonos de amigos llegan a Hold'em y Ruleta después"), Toast.LENGTH_LONG).show(); return }
         startActivity(Intent(this, gameClass(picked())).putExtra("host", true))
     }
 

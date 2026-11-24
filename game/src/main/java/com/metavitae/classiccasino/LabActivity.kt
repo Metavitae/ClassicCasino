@@ -31,6 +31,14 @@ class LabActivity : ComponentActivity() {
             Look.button(this, say("Hold'em checks", "Reglas de Hold'em"), Look.Kind.GOLD) { holdemChecks() },
             Look.button(this, say("Roulette checks", "Reglas de ruleta"), Look.Kind.GOLD) { rouletteChecks() }
         ), LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12f) })
+        col.addView(Look.row(this, 10f,
+            Look.button(this, say("Chess", "Ajedrez"), Look.Kind.GOLD) { run(say("Chess", "Ajedrez"), say("about two minutes", "como dos minutos"), "chess.txt") { com.metavitae.classiccasino.engine.ChessTests().run() } },
+            Look.button(this, "Backgammon", Look.Kind.GOLD) { run("Backgammon", say("a few seconds", "unos segundos"), "backgammon.txt") { com.metavitae.classiccasino.engine.BackgammonTests().run() } }
+        ), LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12f) })
+        col.addView(Look.row(this, 10f,
+            Look.button(this, say("Domino", "Dominó"), Look.Kind.GOLD) { run(say("Domino", "Dominó"), say("a few seconds", "unos segundos"), "domino.txt") { com.metavitae.classiccasino.engine.DominoTests().run() } },
+            Look.button(this, say("Friends' link", "Enlace de amigos"), Look.Kind.TEAL) { run(say("Friends' link", "Enlace de amigos"), say("a few seconds", "unos segundos"), "app.txt") { com.metavitae.classiccasino.engine.SyncTests().run() } }
+        ), LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12f) })
         out = Look.text(this, "Google AR: " + ArTable.status(this) + "\n" + say("Diary: ", "Diario: ") + Diary.file(this).absolutePath, 13f, false, Look.MUTED).apply {
             background = Look.glass(this@LabActivity, 16f); setPadding(dp(14f), dp(14f), dp(14f), dp(14f)); setTextIsSelectable(true)
         }
@@ -69,6 +77,21 @@ class LabActivity : ComponentActivity() {
             val text = say("Roulette: $ok of ${res.size} checks pass", "Ruleta: pasan $ok de ${res.size} revisiones") + "\n\n" +
                 res.joinToString("\n") { (if (it.ok) "✓ " else "✗ ") + it.name + if (it.detail.isEmpty()) "" else " — " + it.detail }
             Diary.write(this, listOf("LAB roulette checks: $ok/${res.size}"), "roulette.txt")
+            runOnUiThread { out.text = text }
+        }.start()
+    }
+
+    /** any game's rule checks, on this phone, written to that game's diary */
+    private fun run(name: String, howLong: String, diaryFile: String, checks: () -> List<com.metavitae.classiccasino.engine.Tests.Result>) {
+        out.text = say("Running… ($howLong)", "Revisando… ($howLong)")
+        Thread {
+            val t0 = android.os.SystemClock.uptimeMillis()
+            val res = checks()
+            val ok = res.count { it.ok }
+            val secs = (android.os.SystemClock.uptimeMillis() - t0) / 1000
+            val text = say("$name: $ok of ${res.size} checks pass", "$name: pasan $ok de ${res.size} revisiones") + " · ${secs}s\n\n" +
+                res.joinToString("\n") { (if (it.ok) "✓ " else "✗ ") + it.name + if (it.detail.isEmpty()) "" else " — " + it.detail }
+            Diary.write(this, listOf("LAB $name checks: $ok/${res.size} in ${secs}s"), diaryFile)
             runOnUiThread { out.text = text }
         }.start()
     }
